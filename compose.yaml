@@ -1,33 +1,33 @@
-# Local container run: docker compose up --build, then open http://localhost:8000
-#
-# ./data is mounted so books, uploads and the DB survive container rebuilds.
-# On first run the entrypoint fetches the model weights into the volume.
-#
-# LLM provider: defaults to the baked GGUF (llama_cpp, fully offline). To use a
-# hosted or local server instead, set these in your shell or .env before
-# `docker compose up` (see .env.example for provider examples):
-#   MELO_LLM_PROVIDER=openai
-#   MELO_LLM_ENDPOINT=https://api.groq.com/openai/v1
-#   MELO_LLM_API_KEY=gsk_...
+# One-command start: docker compose up --build
+# Runs out of the box in offline fallback mode with zero secret keys.
+# To enable live Sarvam AI (STT, LLM, TTS), export SARVAM_API_KEY in your shell:
+#   SARVAM_API_KEY=sk_... docker compose up --build
+
 services:
   melo:
     build: .
     image: melo:latest
     ports:
-      - "8000:8000"
+      - "${MELO_HOST_PORT:-8000}:8000"
     volumes:
-      - ./data:/app/data
+      - melo_data:/app/data
     environment:
-      MELO_LLM_PROVIDER: ${MELO_LLM_PROVIDER:-llama_cpp}
-      MELO_LLM_ENDPOINT: ${MELO_LLM_ENDPOINT-}
-      MELO_LLM_API_KEY: ${MELO_LLM_API_KEY-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_LANGUAGE: ${SARVAM_LANGUAGE:-ta-IN}
+      SARVAM_LLM_MODEL: ${SARVAM_LLM_MODEL:-sarvam-105b-conversations}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v3}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
+      SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-ritu}
     healthcheck:
       test:
         - CMD
         - python
         - -c
         - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
-      interval: 30s
+      interval: 10s
       timeout: 5s
-      start_period: 300s
-      retries: 3
+      start_period: 15s
+      retries: 5
+
+volumes:
+  melo_data:

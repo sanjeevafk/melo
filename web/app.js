@@ -1,0 +1,644 @@
+import * as api from "./api.js";
+import { MicRecorder, VoicePlayer } from "./audio.js";
+
+const BUSY_PHASES = new Set(["loading_sample", "listening", "transcribing", "thinking", "speaking"]);
+const CANCELLABLE_PHASES = new Set(["loading_sample", "transcribing", "thinking", "speaking"]);
+const MIC_LOCKED_PHASES = new Set(["loading_sample", "transcribing", "thinking"]);
+
+const state = {
+  health: null,
+  books: [],
+  samples: [],
+  selectedBookId: null,
+  manifest: null,
+  highlightedChunkIds: [],
+  lore: [],
+  showTimings: false,
+  voicePhase: "idle",
+  voiceAbort: null,
+  bookAbort: null,
+  bookReqSeq: 0,
+  ttsAbort: null,
+  lastVoiceAnswer: "",
+  lastTextAnswer: "",
+};
+
+const player = new VoicePlayer();
+const el = (id) => document.getElementById(id);
+
+const STATUS_TEXT = {
+  idle: "மைக் பொத்தானை அழுத்தி தமிழில் கேளுங்கள்",
+  loading_sample: "மாதிரி ஒலி ஏற்றப்படுகிறது… (Loading sample)",
+  listening: "கேட்கிறேன்… பேச முடிந்ததும் விடுங்கள் (Listening)",
+  transcribing: "உரையாக்குகிறது… (Transcribing)",
+  thinking: "பாடக்குறிப்புகளில் தேடுகிறேன்… (Searching notes)",
+  speaking: "தமிழில் பதிலளிக்கிறேன்… (Speaking)",
+  done: "பதில் தயார் (Answer ready)",
+  error: "பிழை ஏற்பட்டது (Error)",
+};
+
+function recentHistory() {
+  return state.lore
+    .slice(0, 2)
+    .reverse()
+    .map(({ question, answer }) => ({ question, answer }));
+}
+
+function setAlert(id, message) {
+  const box = el(id);
+  if (!message) {
+    box.hidden = true;
+    box.textContent = "";
+    return;
+  }
+  box.textContent = message;
+  box.hidden = false;
+}
+
+function updateStatusPill(errorMsg = "") {
+  const pill = el("status-pill");
+  if (errorMsg) {
+    pill.className = "pill pill-danger";
+    pill.textContent = "Backend offline";
+    return;
+  }
+  if (!state.health) {
+    pill.className = "pill pill-warn";
+    pill.textContent = "Connecting…";
+    return;
+  }
+  const live = state.health.mode === "live";
+  pill.className = `pill ${live ? "pill-safe" : "pill-warn"}`;
+  pill.textContent = live ? "Sarvam AI Live" : "Offline Fallback";
+  el("voice-provider-label").textContent = live
+    ? "Sarvam STT + LLM + TTS (ta-IN)"
+    : "Offline Fallback Voice Mode";
+}
+
+function updateVoiceUI() {
+  const micBtn = el("mic-btn");
+  const ready = Boolean(state.health?.ready && state.manifest);
+  const phase = state.voicePhase;
+  micBtn.disabled = !ready || MIC_LOCKED_PHASES.has(phase);
+
+  micBtn.dataset.phase =
+    phase === "listening" ? "listening" : phase === "speaking" ? "speaking" : "idle";
+  el("mic-icon").textContent = phase === "listening" ? "⏹" : phase === "speaking" ? "🔊" : "🎤";
+  el("voice-heading").textContent = STATUS_TEXT[phase] || STATUS_TEXT.idle;
+
+  el("voice-cancel-btn").hidden = !CANCELLABLE_PHASES.has(phase);
+  const disableSamples = !ready || BUSY_PHASES.has(phase);
+  for (const btn of document.querySelectorAll(".sample-btn")) {
+    btn.disabled = disableSamples;
+  }
+}
+
+function renderNotes() {
+  const list = el("notes-list");
+  const badge = el("match-badge");
+  list.replaceChildren();
+
+  if (!state.manifest) {
+    el("notes-heading").textContent = "Loading notes…";
+    el("notes-meta").textContent = "Uploaded Study Notes";
+    badge.hidden = true;
+    return;
+  }
+
+  el("notes-heading").textContent = state.manifest.title;
+  el("notes-meta").textContent = `Uploaded Study Notes · ${state.manifest.chunks.length} sections`;
+
+  const matched = new Set(state.highlightedChunkIds);
+  if (matched.size > 0) {
+    badge.textContent = `${matched.size} matched excerpt${matched.size > 1 ? "s" : ""}`;
+    badge.hidden = false;
+  } else {
+    badge.hidden = true;
+  }
+
+  const chapters = new Map((state.manifest.chapters || []).map((c) => [c.id, c.title]));
+  state.manifest.chunks.forEach((chunk, index) => {
+    const article = document.createElement("article");
+    const isMatch = matched.has(chunk.id);
+    article.className = isMatch ? "note-chunk matched" : "note-chunk";
+
+    const head = document.createElement("div");
+    head.className = "note-chunk-head";
+    const titleSpan = document.createElement("span");
+    const chTitle = chunk.chapter ? chapters.get(chunk.chapter) : null;
+    titleSpan.textContent = `#${index + 1}${chTitle ? ` · ${chTitle}` : ""}`;
+    head.appendChild(titleSpan);
+
+    if (isMatch) {
+      const matchSpan = document.createElement("span");
+      matchSpan.textContent = "Retrieved for answer";
+      head.appendChild(matchSpan);
+    }
+
+    const body = document.createElement("p");
+    body.className = "note-chunk-body";
+    body.textContent = chunk.text;
+
+    article.append(head, body);
+    list.appendChild(article);
+  });
+}
+
+function renderBookSelect() {
+  const select = el("note-select");
+  select.replaceChildren();
+  if (state.books.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No notes available";
+    select.appendChild(opt);
+    select.disabled = true;
+    return;
+  }
+  for (const book of state.books) {
+    const opt = document.createElement("option");
+    opt.value = book.id;
+    opt.textContent = book.title;
+    select.appendChild(opt);
+  }
+  select.value = state.selectedBookId || state.books[0].id;
+  select.disabled = false;
+}
+
+function renderSamples() {
+  const box = el("samples-box");
+  const list = el("samples-list");
+  list.replaceChildren();
+  if (state.samples.length === 0) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  for (const sample of state.samples) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sample-btn";
+    btn.textContent = `▶ ${sample.question_ta}`;
+    btn.addEventListener("click", () => void runSample(sample));
+    list.appendChild(btn);
+  }
+}
+
+function renderHistory() {
+  const countBadge = el("history-count");
+  countBadge.textContent = String(state.lore.length);
+  countBadge.hidden = state.lore.length === 0;
+  el("history-clear-btn").hidden = state.lore.length === 0;
+
+  const list = el("history-list");
+  list.replaceChildren();
+  if (state.lore.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No questions asked yet.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const entry of state.lore) {
+    const card = document.createElement("article");
+    card.className = "history-item";
+
+    const row = document.createElement("div");
+    row.className = "row-between";
+    const q = document.createElement("p");
+    q.className = "history-q";
+    q.textContent = entry.question;
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-sm btn-danger";
+    del.textContent = "Delete";
+    del.addEventListener("click", async () => {
+      if (!state.selectedBookId) return;
+      del.disabled = true;
+      setAlert("history-error", "");
+      try {
+        await api.deleteLoreEntry(state.selectedBookId, entry.id);
+        state.lore = state.lore.filter((item) => item.id !== entry.id);
+        renderHistory();
+      } catch (err) {
+        del.disabled = false;
+        setAlert("history-error", err instanceof Error ? err.message : "Could not delete entry");
+      }
+    });
+
+    const a = document.createElement("p");
+    a.className = "history-a";
+    a.textContent = entry.answer;
+
+    row.append(q, del);
+    card.append(row, a);
+    list.appendChild(card);
+  }
+}
+
+async function selectBook(bookId) {
+  state.bookAbort?.abort();
+  const controller = new AbortController();
+  state.bookAbort = controller;
+  const reqSeq = ++state.bookReqSeq;
+
+  state.selectedBookId = bookId || null;
+  state.manifest = null;
+  state.lore = [];
+  state.highlightedChunkIds = [];
+  el("text-input").disabled = !state.selectedBookId;
+  el("text-submit-btn").disabled = !state.selectedBookId;
+  renderNotes();
+  renderHistory();
+  updateVoiceUI();
+
+  if (!bookId) return;
+
+  try {
+    const [manifest, lore] = await Promise.all([
+      api.fetchBook(bookId, { signal: controller.signal }),
+      api.fetchLore(bookId, { signal: controller.signal }),
+    ]);
+    if (reqSeq !== state.bookReqSeq || controller.signal.aborted) return;
+    state.manifest = manifest;
+    state.lore = lore;
+    setAlert("global-error", "");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return;
+    if (reqSeq !== state.bookReqSeq) return;
+    state.manifest = null;
+    setAlert("global-error", err instanceof Error ? err.message : "Could not load notes");
+  } finally {
+    if (state.bookAbort === controller) state.bookAbort = null;
+  }
+  renderNotes();
+  renderHistory();
+  updateVoiceUI();
+}
+
+function abortVoiceTurn() {
+  state.voiceAbort?.abort();
+  state.voiceAbort = null;
+  player.stop();
+  state.voicePhase = "idle";
+  updateVoiceUI();
+}
+
+async function sendVoiceAudio(blob, filename, sampleId = null, existingController = null) {
+  if (!state.selectedBookId) return;
+  if (!existingController) {
+    state.voiceAbort?.abort();
+  }
+  const controller = existingController || new AbortController();
+  state.voiceAbort = controller;
+
+  setAlert("voice-error", "");
+  el("voice-result").hidden = false;
+  el("transcript-block").hidden = true;
+  el("answer-block").hidden = true;
+  el("excerpts-block").hidden = true;
+  el("voice-timings").hidden = true;
+  state.lastVoiceAnswer = "";
+  state.voicePhase = "transcribing";
+  updateVoiceUI();
+
+  const form = new FormData();
+  form.append("audio", blob, filename);
+  form.append("book_id", state.selectedBookId);
+  if (sampleId) form.append("sample_id", sampleId);
+  const history = recentHistory();
+  if (history.length > 0) form.append("history", JSON.stringify(history));
+
+  let streamFailed = false;
+  let playbackPromise = null;
+  let sawDone = false;
+
+  try {
+    await api.streamVoiceQuery(
+      form,
+      (ev) => {
+        if (controller.signal.aborted) return;
+        if (ev.type === "status") {
+          state.voicePhase = ev.stage === "thinking" ? "thinking" : "transcribing";
+          updateVoiceUI();
+        } else if (ev.type === "transcript") {
+          el("voice-transcript").textContent = ev.text;
+          el("transcript-block").hidden = false;
+        } else if (ev.type === "context") {
+          state.highlightedChunkIds = (ev.retrieved || []).map((ex) => ex.chunk_id);
+          renderNotes();
+          const container = el("voice-excerpts");
+          container.replaceChildren();
+          for (const ex of ev.retrieved || []) {
+            const p = document.createElement("p");
+            p.className = "excerpt-item";
+            p.textContent = ex.text;
+            container.appendChild(p);
+          }
+          el("excerpts-label").textContent = `Grounded Excerpts (${(ev.retrieved || []).length})`;
+          el("excerpts-block").hidden = (ev.retrieved || []).length === 0;
+        } else if (ev.type === "answer") {
+          state.lastVoiceAnswer = ev.text;
+          el("voice-answer").textContent = ev.text;
+          el("answer-block").hidden = false;
+        } else if (ev.type === "audio") {
+          state.voicePhase = "speaking";
+          updateVoiceUI();
+          playbackPromise = player.playBase64Wav(ev.wav_b64).catch(() => undefined);
+        } else if (ev.type === "timings") {
+          const t = el("voice-timings");
+          t.textContent =
+            `STT: ${ev.stt_ms} ms · Retrieval: ${ev.retrieval_ms} ms · ` +
+            `LLM: ${ev.llm_first_token_ms} ms · TTS: ${ev.tts_first_sentence_ms} ms · Total: ${ev.total_ms} ms`;
+          t.hidden = !state.showTimings;
+        } else if (ev.type === "error") {
+          streamFailed = true;
+          state.voicePhase = "error";
+          setAlert("voice-error", ev.message);
+          updateVoiceUI();
+        } else if (ev.type === "done") {
+          sawDone = true;
+        }
+      },
+      controller.signal,
+    );
+
+    if (!controller.signal.aborted && !streamFailed) {
+      if (state.selectedBookId) {
+        state.lore = await api.fetchLore(state.selectedBookId);
+        renderHistory();
+      }
+      if (playbackPromise) {
+        await playbackPromise;
+      }
+      if (!controller.signal.aborted && sawDone) {
+        state.voicePhase = "done";
+        updateVoiceUI();
+      }
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      state.voicePhase = "idle";
+    } else {
+      state.voicePhase = "error";
+      setAlert("voice-error", err instanceof Error ? err.message : "Voice query failed");
+    }
+    updateVoiceUI();
+  } finally {
+    if (state.voiceAbort === controller) state.voiceAbort = null;
+  }
+}
+
+async function runSample(sample) {
+  if (!state.selectedBookId || BUSY_PHASES.has(state.voicePhase)) return;
+  state.voiceAbort?.abort();
+  const controller = new AbortController();
+  state.voiceAbort = controller;
+  state.voicePhase = "loading_sample";
+  setAlert("voice-error", "");
+  updateVoiceUI();
+  player.prime();
+
+  try {
+    const blob = await api.fetchSampleBlob(sample.audio_url, { signal: controller.signal });
+    if (controller.signal.aborted || state.voiceAbort !== controller) return;
+    await sendVoiceAudio(blob, `${sample.id}.wav`, sample.id, controller);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      if (state.voiceAbort === controller) {
+        state.voicePhase = "idle";
+        updateVoiceUI();
+      }
+      return;
+    }
+    state.voicePhase = "error";
+    setAlert("voice-error", err instanceof Error ? err.message : "Could not load sample audio");
+    updateVoiceUI();
+    if (state.voiceAbort === controller) state.voiceAbort = null;
+  }
+}
+
+async function speakText(text, button, alertId) {
+  if (!text) return;
+  state.ttsAbort?.abort();
+  const controller = new AbortController();
+  state.ttsAbort = controller;
+  player.stop();
+  setAlert(alertId, "");
+  button.disabled = true;
+  try {
+    const blob = await api.postTTS(text, { signal: controller.signal });
+    if (controller.signal.aborted || state.ttsAbort !== controller) return;
+    await player.playBlob(blob);
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === "AbortError")) {
+      setAlert(alertId, err instanceof Error ? err.message : "Could not play audio");
+    }
+  } finally {
+    if (state.ttsAbort === controller) state.ttsAbort = null;
+    button.disabled = false;
+  }
+}
+
+function isSpaceIgnoredTarget(target) {
+  if (target instanceof Element) {
+    return Boolean(target.closest("input, textarea, select, button, dialog[open]"));
+  }
+  return Boolean(document.querySelector("dialog[open]"));
+}
+
+const mic = new MicRecorder({
+  onStart: () => {
+    player.prime();
+    player.stop();
+    state.voiceAbort?.abort();
+    state.voiceAbort = null;
+  },
+  onStateChange: (recording) => {
+    if (recording) {
+      state.voicePhase = "listening";
+    } else if (state.voicePhase === "listening") {
+      state.voicePhase = "idle";
+    }
+    updateVoiceUI();
+  },
+  onRecorded: (blob) => sendVoiceAudio(blob, "question.webm"),
+  onError: (msg) => {
+    state.voicePhase = "error";
+    setAlert("voice-error", msg);
+    updateVoiceUI();
+  },
+});
+
+function bindEvents() {
+  el("note-select").addEventListener("change", (ev) => {
+    void selectBook(ev.target.value);
+  });
+
+  const micBtn = el("mic-btn");
+  micBtn.addEventListener("pointerdown", (ev) => {
+    if (micBtn.disabled) return;
+    ev.preventDefault();
+    void mic.start();
+  });
+  micBtn.addEventListener("pointerup", () => mic.stop());
+  micBtn.addEventListener("pointerleave", () => state.voicePhase === "listening" && mic.stop());
+  micBtn.addEventListener("pointercancel", () => state.voicePhase === "listening" && mic.stop());
+
+  window.addEventListener("keydown", (ev) => {
+    if (ev.code !== "Space" || ev.repeat) return;
+    if (isSpaceIgnoredTarget(ev.target) || el("mic-btn").disabled) return;
+    ev.preventDefault();
+    void mic.start();
+  });
+  window.addEventListener("keyup", (ev) => {
+    if (ev.code !== "Space") return;
+    if (isSpaceIgnoredTarget(ev.target)) return;
+    ev.preventDefault();
+    mic.stop();
+  });
+
+  el("voice-cancel-btn").addEventListener("click", abortVoiceTurn);
+
+  el("replay-voice-btn").addEventListener("click", () => {
+    void speakText(state.lastVoiceAnswer, el("replay-voice-btn"), "voice-error");
+  });
+
+  el("speak-text-btn").addEventListener("click", () => {
+    void speakText(state.lastTextAnswer, el("speak-text-btn"), "text-error");
+  });
+
+  el("timings-btn").addEventListener("click", () => {
+    state.showTimings = !state.showTimings;
+    el("timings-btn").setAttribute("aria-pressed", String(state.showTimings));
+    el("voice-timings").hidden = !state.showTimings || !el("voice-timings").textContent;
+    el("text-timings").hidden = !state.showTimings || !el("text-timings").textContent;
+  });
+
+  el("text-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const input = el("text-input");
+    const question = input.value.trim();
+    if (!state.selectedBookId || !question) return;
+    setAlert("text-error", "");
+    el("text-submit-btn").disabled = true;
+    try {
+      const res = await api.postQuery({
+        book_id: state.selectedBookId,
+        question,
+        history: recentHistory(),
+      });
+      input.value = "";
+      state.lastTextAnswer = res.answer;
+      el("text-answer").textContent = res.answer;
+      el("text-result").hidden = false;
+      const t = el("text-timings");
+      t.textContent =
+        `Retrieval ${res.timings.retrieval_ms} ms · ` +
+        `LLM ${res.timings.llm_first_token_ms} ms · Total ${res.timings.total_ms} ms`;
+      t.hidden = !state.showTimings;
+      state.highlightedChunkIds = res.context.retrieved.map((ex) => ex.chunk_id);
+      renderNotes();
+      state.lore = await api.fetchLore(state.selectedBookId);
+      renderHistory();
+    } catch (err) {
+      setAlert("text-error", err instanceof Error ? err.message : "Could not answer");
+    } finally {
+      el("text-submit-btn").disabled = !state.selectedBookId;
+    }
+  });
+
+  const uploadDialog = el("upload-dialog");
+  el("upload-open-btn").addEventListener("click", () => {
+    setAlert("upload-error", "");
+    uploadDialog.showModal();
+  });
+  el("upload-close-btn").addEventListener("click", () => uploadDialog.close());
+  el("upload-cancel-btn").addEventListener("click", () => uploadDialog.close());
+  el("upload-file").addEventListener("change", (ev) => {
+    const file = ev.target.files?.[0];
+    const titleInput = el("upload-title-input");
+    if (file && !titleInput.value.trim()) {
+      titleInput.value = file.name.replace(/\.[^.]+$/, "");
+    }
+  });
+  el("upload-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const file = el("upload-file").files?.[0];
+    if (!file) return;
+    setAlert("upload-error", "");
+    const btn = el("upload-submit-btn");
+    btn.disabled = true;
+    btn.textContent = "Indexing…";
+    try {
+      const form = new FormData();
+      form.append("audio", file);
+      form.append("title", el("upload-title-input").value.trim() || file.name);
+      const uploaded = await api.uploadNotes(form);
+      state.books = await api.fetchBooks();
+      state.selectedBookId = uploaded.id;
+      renderBookSelect();
+      await selectBook(uploaded.id);
+      el("upload-file").value = "";
+      el("upload-title-input").value = "";
+      uploadDialog.close();
+    } catch (err) {
+      setAlert("upload-error", err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Upload & Index";
+    }
+  });
+
+  const historyDialog = el("history-dialog");
+  el("history-btn").addEventListener("click", () => {
+    setAlert("history-error", "");
+    historyDialog.showModal();
+  });
+  el("history-close-btn").addEventListener("click", () => historyDialog.close());
+  el("history-clear-btn").addEventListener("click", async () => {
+    if (!state.selectedBookId) return;
+    const clearBtn = el("history-clear-btn");
+    clearBtn.disabled = true;
+    setAlert("history-error", "");
+    try {
+      await api.clearLore(state.selectedBookId);
+      state.lore = [];
+      renderHistory();
+    } catch (err) {
+      setAlert("history-error", err instanceof Error ? err.message : "Could not clear history");
+    } finally {
+      clearBtn.disabled = false;
+    }
+  });
+}
+
+async function init() {
+  bindEvents();
+  try {
+    const [health, books, samples] = await Promise.all([
+      api.fetchHealth(),
+      api.fetchBooks(),
+      api.fetchSamples(),
+    ]);
+    state.health = health;
+    state.books = books;
+    state.samples = samples;
+    updateStatusPill();
+    renderBookSelect();
+    renderSamples();
+    const preferred = books.find((b) => b.id === "class10-science-ta") || books[0];
+    if (preferred) {
+      await selectBook(preferred.id);
+    } else {
+      renderNotes();
+      updateVoiceUI();
+    }
+  } catch (err) {
+    updateStatusPill(err instanceof Error ? err.message : "Offline");
+    setAlert("global-error", err instanceof Error ? err.message : "Backend unavailable");
+  }
+}
+
+void init();

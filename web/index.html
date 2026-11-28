@@ -1,17 +1,214 @@
 <!doctype html>
-<html lang="en">
+<html lang="ta">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07080b" />
-    <meta
-      name="description"
-      content="MELO — a private, local audiobook companion that answers your questions without spoiling what comes next."
-    />
-    <title>MELO — Spoiler-safe audiobook companion</title>
+    <title>Melo — 10-ஆம் வகுப்பு அறிவியல் குரல் துணைவர்</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">🎓</div>
+          <div>
+            <div class="brand-row">
+              <h1>MELO</h1>
+              <span class="tag">தமிழ் · Class 10 Science</span>
+            </div>
+            <p class="subtitle">10-ஆம் வகுப்பு தமிழ் வழி அறிவியல் குரல் கல்வித் துணைவர்</p>
+          </div>
+        </div>
+
+        <div class="controls">
+          <span id="status-pill" class="pill pill-warn">Connecting…</span>
+
+          <label class="sr-only" for="note-select">Select study notes</label>
+          <select id="note-select" class="select" disabled>
+            <option value="">Loading notes…</option>
+          </select>
+
+          <button type="button" id="history-btn" class="btn">
+            History <span id="history-count" class="badge" hidden>0</span>
+          </button>
+
+          <button type="button" id="upload-open-btn" class="btn">+ Upload Notes</button>
+
+          <button type="button" id="timings-btn" class="btn" aria-pressed="false">Timings</button>
+        </div>
+      </header>
+
+      <div id="global-error" class="alert alert-error" role="alert" hidden></div>
+
+      <main class="grid">
+        <div class="column">
+          <section class="card" aria-labelledby="voice-heading">
+            <div class="voice-head">
+              <button
+                type="button"
+                id="mic-btn"
+                class="mic-btn"
+                aria-label="Hold to ask a question in Tamil"
+                disabled
+              >
+                <span id="mic-icon" aria-hidden="true">🎤</span>
+              </button>
+              <div class="voice-meta">
+                <p id="voice-provider-label" class="eyebrow">Voice Mode</p>
+                <h2 id="voice-heading">மைக் பொத்தானை அழுத்தி தமிழில் கேளுங்கள்</h2>
+                <p class="hint">
+                  Hold <kbd>Space</kbd> or press the mic button to speak in Tamil, or try a bundled
+                  sample below.
+                </p>
+              </div>
+              <button type="button" id="voice-cancel-btn" class="btn" hidden>Cancel</button>
+            </div>
+
+            <div id="samples-box" class="samples-box" hidden>
+              <p class="eyebrow">Bundled Sample Voice Questions (.wav → Voice Flow)</p>
+              <div id="samples-list" class="samples-list"></div>
+            </div>
+
+            <div id="voice-error" class="alert alert-error" role="alert" hidden></div>
+
+            <div id="voice-result" class="result-box" hidden>
+              <div id="transcript-block" hidden>
+                <p class="eyebrow">கேள்வி (Transcribed Tamil Question)</p>
+                <p id="voice-transcript" class="result-text"></p>
+              </div>
+
+              <div id="answer-block" class="divider-top" hidden>
+                <div class="row-between">
+                  <p class="eyebrow eyebrow-safe">பதில் (Spoken Answer from Notes)</p>
+                  <button type="button" id="replay-voice-btn" class="btn btn-sm">
+                    🔊 Replay Audio
+                  </button>
+                </div>
+                <p id="voice-answer" class="result-text"></p>
+              </div>
+
+              <div id="excerpts-block" class="divider-top" hidden>
+                <p id="excerpts-label" class="eyebrow">Grounded Excerpts</p>
+                <div id="voice-excerpts" class="excerpts-list"></div>
+              </div>
+
+              <p id="voice-timings" class="timings" hidden></p>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="text-heading">
+            <div class="row-between">
+              <div>
+                <p class="eyebrow">Type in Tamil</p>
+                <h2 id="text-heading" class="section-title">Ask your notes by typing</h2>
+              </div>
+              <span class="tag">ta-IN</span>
+            </div>
+
+            <form id="text-form" class="text-form">
+              <label for="text-input" class="sr-only">Your question in Tamil</label>
+              <input
+                id="text-input"
+                type="text"
+                class="input"
+                placeholder="உதா: ஒளி எதிரொளிப்பு விதிகள் என்ன?"
+                autocomplete="off"
+                disabled
+              />
+              <button type="submit" id="text-submit-btn" class="btn btn-primary" disabled>
+                Ask
+              </button>
+            </form>
+
+            <div id="text-error" class="alert alert-error" role="alert" hidden></div>
+
+            <div id="text-result" class="result-box" aria-live="polite" hidden>
+              <div class="row-between">
+                <p class="eyebrow eyebrow-safe">Answer</p>
+                <button type="button" id="speak-text-btn" class="btn btn-sm">
+                  🔊 Speak Answer
+                </button>
+              </div>
+              <p id="text-answer" class="result-text"></p>
+              <p id="text-timings" class="timings" hidden></p>
+            </div>
+          </section>
+        </div>
+
+        <section class="card notes-card" aria-labelledby="notes-heading">
+          <div class="row-between notes-head">
+            <div>
+              <p id="notes-meta" class="eyebrow">Uploaded Study Notes</p>
+              <h2 id="notes-heading" class="section-title">Loading notes…</h2>
+            </div>
+            <span id="match-badge" class="pill pill-safe" hidden></span>
+          </div>
+          <div id="notes-list" class="notes-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="upload-dialog" class="dialog" aria-labelledby="upload-title">
+      <form id="upload-form" method="dialog" class="dialog-body">
+        <div class="row-between">
+          <div>
+            <p class="eyebrow">Class 10 Science Notes</p>
+            <h2 id="upload-title" class="section-title">Upload Tamil Study Notes</h2>
+          </div>
+          <button type="button" id="upload-close-btn" class="btn btn-sm" aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <p class="hint">Upload `.txt`, `.md`, `.pdf`, or `.epub` notes (max 20 MB).</p>
+
+        <label class="field-label" for="upload-file">Note file</label>
+        <input
+          id="upload-file"
+          type="file"
+          class="input input-file"
+          accept=".txt,.md,.pdf,.epub,text/plain,text/markdown,application/pdf,application/epub+zip"
+          required
+        />
+
+        <label class="field-label" for="upload-title-input">Note title</label>
+        <input
+          id="upload-title-input"
+          type="text"
+          class="input"
+          placeholder="e.g. 10-ஆம் வகுப்பு — ஒளியியல் குறிப்புகள்"
+        />
+
+        <div id="upload-error" class="alert alert-error" role="alert" hidden></div>
+
+        <div class="dialog-actions">
+          <button type="button" id="upload-cancel-btn" class="btn">Cancel</button>
+          <button type="submit" id="upload-submit-btn" class="btn btn-primary">
+            Upload &amp; Index
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="history-dialog" class="dialog" aria-labelledby="history-title">
+      <div class="dialog-body">
+        <div class="row-between">
+          <div>
+            <p class="eyebrow">Study History</p>
+            <h2 id="history-title" class="section-title">Q&amp;A Log</h2>
+          </div>
+          <div class="dialog-actions">
+            <button type="button" id="history-clear-btn" class="btn btn-danger btn-sm" hidden>
+              Clear all
+            </button>
+            <button type="button" id="history-close-btn" class="btn btn-sm" aria-label="Close">
+              ✕
+            </button>
+          </div>
+        </div>
+        <div id="history-error" class="alert alert-error" role="alert" hidden></div>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </dialog>
   </body>
 </html>

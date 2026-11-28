@@ -1,6 +1,9 @@
 # Keep the build context small and secret-free.
 .git
 .zcode
+.claude
+.azure
+.deepeval
 .env
 .env.*
 !.env.example
@@ -16,19 +19,18 @@ htmlcov
 web/node_modules
 web/dist
 web/.vite
+web/.vitest
 web/playwright-report
 web/test-results
 web/blob-report
 
-# Fetched/produced during the image build (never ship local copies)
+# Local caches and DBs (never ship into image)
 data/models
 data/demo_cache
-data/*.db
-
-# Only the committed demo books may enter the image — exclude personal books
+data/fermion-cache
+data/hf-cache
+data/*.db*
 data/books/*
-!data/books/styles-ch2
-!data/books/attention
 
 # Not needed at runtime
 demo

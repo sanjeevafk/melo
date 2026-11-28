@@ -1,0 +1,58 @@
+{
+  "language": "ta-IN",
+  "subject": "Class 10 Science",
+  "voice_source": "synthetic-harmonic",
+  "samples": [
+    {
+      "id": "reflection",
+      "title_ta": "ஒளி எதிரொளிப்பு விதிகள்",
+      "question_ta": "ஒளி எதிரொளிப்பு விதிகள் என்ன?",
+      "answer_ta": "ஒளி எதிரொளிப்பில் இரண்டு முக்கிய விதிகள் உள்ளன. படுகதிர், எதிரொளிப்புக் கதிர் மற்றும் செங்குத்துக்கோடு ஆகிய மூன்றும் ஒரே தளத்தில் அமையும். மேலும் படுகோணமும் எதிரொளிப்புக் கோணமும் எப்போதும் சமமாக இருக்கும்.",
+      "keywords": [
+        "எதிரொளிப்பு",
+        "படுகோணம்",
+        "படுகதிர்",
+        "reflection"
+      ],
+      "question_wav": "q_reflection.wav",
+      "question_sha256": "d479026b019c7c6c682eeb3789b28dfccd34e83fbb2e78af15ebbd79ac43ac76",
+      "answer_wav": "a_reflection.wav",
+      "answer_sha256": "8146a8b1c911b99748655b08a9f7b09ad29bfe03a566c5da798a1dab895622b8"
+    },
+    {
+      "id": "ohm",
+      "title_ta": "ஓம் விதி",
+      "question_ta": "ஓம் விதி என்றால் என்ன?",
+      "answer_ta": "மாறாத வெப்பநிலையில், ஒரு கடத்தியின் வழியே பாயும் மின்னோட்டம் அதன் இரு முனைகளுக்கு இடையே உள்ள மின்னழுத்த வேறுபாட்டிற்கு நேர்விகிதத்தில் இருக்கும். இதன் சமன்பாடு V சமம் I பெருக்கல் R ஆகும்.",
+      "keywords": [
+        "ஓம்",
+        "மின்னோட்டம்",
+        "மின்னழுத்த",
+        "மின்தடை",
+        "ohm"
+      ],
+      "question_wav": "q_ohm.wav",
+      "question_sha256": "1c57f7630a1f9d2f07b76b7f687e6f54b93289fb0484c14c4e09358c05724faf",
+      "answer_wav": "a_ohm.wav",
+      "answer_sha256": "466a13470714a5d4d636f408890080f45084d14a611140a42c91a9c6c47ff960"
+    },
+    {
+      "id": "photosynthesis",
+      "title_ta": "ஒளிச்சேர்க்கை",
+      "question_ta": "ஒளிச்சேர்க்கை என்றால் என்ன?",
+      "answer_ta": "பசுந்தாவரங்கள் சூரிய ஒளி மற்றும் பச்சையத்தின் உதவியால் கார்பன் டை ஆக்சைடு மற்றும் நீரைப் பயன்படுத்தி குளுக்கோஸ் உணவு தயாரிக்கும் நிகழ்வு ஒளிச்சேர்க்கை ஆகும். இதில் ஆக்சிஜன் வெளியிடப்படுகிறது.",
+      "keywords": [
+        "ஒளிச்சேர்க்கை",
+        "பச்சையம்",
+        "குளுக்கோஸ்",
+        "சூரிய",
+        "photosynthesis"
+      ],
+      "question_wav": "q_photosynthesis.wav",
+      "question_sha256": "7e185afd7719fa50438787797b92540a950fab474a960b57caeb75c7d97fad9d",
+      "answer_wav": "a_photosynthesis.wav",
+      "answer_sha256": "8238a697b238fde4baf496d0198cfdb563a44b829957f42ce5db99183342a525"
+    }
+  ],
+  "generic_answer_wav": "a_generic.wav"
+}

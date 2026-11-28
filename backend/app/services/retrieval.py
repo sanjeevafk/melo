@@ -1,45 +1,71 @@
 from __future__ import annotations
 
+import math
 import re
+import sqlite3
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from backend.app import db
-from backend.app.config import settings
 from backend.app.prompts import render_prompt
-from backend.app.schemas import (
-    ContextPreview,
-    ImmediateWord,
-    RetrievedExcerpt,
+from backend.app.schemas import ContextPreview, RetrievedExcerpt
+
+FINAL_K = 3
+CANDIDATE_K = 15
+
+# Split only on whitespace and punctuation so Tamil vowel signs and pulli stay attached.
+_TOKEN_RE = re.compile(r"[^\s.,;:!?()\[\]{}\"'`<>/\\|+=*&^%$#@~—–-]+")
+_WS_RE = re.compile(r"\s+")
+_TAMIL_STOPWORDS = frozenset(
+    {
+        "என்ன",
+        "என்றால்",
+        "எப்படி",
+        "ஏன்",
+        "எங்கே",
+        "எது",
+        "யார்",
+        "ஆகும்",
+        "உள்ள",
+        "உள்ளன",
+        "மற்றும்",
+        "அல்லது",
+        "ஒரு",
+        "இந்த",
+        "அந்த",
+        "இது",
+        "அது",
+        "பற்றி",
+        "கூறு",
+        "விளக்கு",
+        "what",
+        "is",
+        "the",
+        "are",
+        "and",
+        "or",
+        "of",
+        "in",
+        "to",
+        "for",
+    }
 )
-from backend.app.services.embeddings import EMBEDDING_DIM, get_embedder
-
-BUFFER_MS = 90_000
-BUFFER_MS_CPU = 45_000
-RRF_K = 60
-CANDIDATE_K = 20
-FINAL_K = 5
-FINAL_K_CPU = 3
 
 
-def get_prompt_budget() -> tuple[int, int]:
-    """Return (buffer_ms, final_k) based on execution profile."""
-    if settings.is_gpu:
-        return BUFFER_MS, FINAL_K
-    return BUFFER_MS_CPU, FINAL_K_CPU
+def tokenize_unicode(text: str) -> list[str]:
+    """Tokenize Tamil and Latin text without splitting combining vowel signs."""
+    tokens = [tok.casefold() for tok in _TOKEN_RE.findall(text)]
+    filtered = [tok for tok in tokens if len(tok) > 1 and tok not in _TAMIL_STOPWORDS]
+    return filtered or [tok for tok in tokens if len(tok) > 1]
 
 
-@dataclass(frozen=True)
-class ChunkRecord:
-    id: str
-    chunk_index: int
-    chapter: int | None
-    start_ms: int
-    end_ms: int
-    text: str
-    embedding: np.ndarray
+def char_ngrams(text: str, n: int = 3) -> Counter[str]:
+    """Build character n-grams to capture Tamil agglutinative suffixes."""
+    cleaned = _WS_RE.sub(" ", text.casefold()).strip()
+    if len(cleaned) < n:
+        return Counter({cleaned: 1}) if cleaned else Counter()
+    return Counter(cleaned[i : i + n] for i in range(len(cleaned) - n + 1))
 
 
 @dataclass(frozen=True)
@@ -49,250 +75,176 @@ class ContextResult:
     retrieved_chunks: list[RetrievedExcerpt]
 
 
-def _chunks(rows: list[object]) -> list[ChunkRecord]:
-    records: list[ChunkRecord] = []
-    for row in rows:
-        vector = np.frombuffer(row["embedding"], dtype=np.float32)
-        if vector.size != EMBEDDING_DIM:
-            continue
-        records.append(
-            ChunkRecord(
-                id=row["id"],
-                chunk_index=int(row["chunk_index"]),
-                chapter=row["chapter"],
-                start_ms=int(row["start_ms"]),
-                end_ms=int(row["end_ms"]),
-                text=row["text"],
-                embedding=vector,
-            )
-        )
-    return records
+def _bm25_scores(
+    chunk_ids: list[str],
+    doc_tokens: list[list[str]],
+    query_tokens: list[str],
+) -> dict[str, float]:
+    if not chunk_ids or not query_tokens:
+        return {}
+    avg_len = sum(len(toks) for toks in doc_tokens) / max(1, len(doc_tokens))
+    df: Counter[str] = Counter()
+    for toks in doc_tokens:
+        for tok in set(toks):
+            df[tok] += 1
+
+    n_docs = len(chunk_ids)
+    k1 = 1.5
+    b = 0.75
+    scores: dict[str, float] = {}
+    q_counts = Counter(query_tokens)
+
+    for cid, toks in zip(chunk_ids, doc_tokens, strict=True):
+        tf = Counter(toks)
+        dl = len(toks) or 1
+        score = 0.0
+        for term, qf in q_counts.items():
+            freq = tf.get(term)
+            if not freq:
+                continue
+            idf = math.log(1.0 + (n_docs - df[term] + 0.5) / (df[term] + 0.5))
+            denom = freq + k1 * (1.0 - b + b * (dl / avg_len))
+            score += qf * idf * (freq * (k1 + 1.0)) / max(1e-9, denom)
+        if score > 0.0:
+            scores[cid] = score
+    return scores
 
 
-def _words(rows: list[object]) -> list[ImmediateWord]:
-    return [
-        ImmediateWord(word=row["word"], start_ms=int(row["start_ms"]), end_ms=int(row["end_ms"]))
-        for row in rows
-    ]
-
-
-def _top_semantic(
-    chunks: list[ChunkRecord], query_vector: np.ndarray, k: int = CANDIDATE_K
-) -> list[tuple[ChunkRecord, float, int]]:
-    if not chunks:
-        return []
-    matrix = np.stack([chunk.embedding for chunk in chunks])
-    scores = matrix @ query_vector
-    order = np.argsort(-scores, kind="stable")[:k]
-    return [(chunks[index], float(scores[index]), rank + 1) for rank, index in enumerate(order)]
-
-
-def _match_query(question: str) -> str:
-    tokens = list(dict.fromkeys(re.findall(r"[a-z0-9]+", question.lower())))
-    return " OR ".join(f'"{token}"' for token in tokens)
-
-
-def _top_fts(
-    book_id: str,
+def _ngram_cosine_scores(
+    chunk_ids: list[str],
+    texts: list[str],
     question: str,
-    end_ms: int | None,
-    chunks_by_id: dict[str, ChunkRecord],
-    k: int = CANDIDATE_K,
-) -> list[tuple[ChunkRecord, float, int]]:
-    rows = db.fts_search(book_id, _match_query(question), end_ms=end_ms, limit=k)
-    results: list[tuple[ChunkRecord, float, int]] = []
-    for rank, row in enumerate(rows, start=1):
-        chunk = chunks_by_id.get(row["chunk_id"])
-        if chunk is not None:
-            results.append((chunk, float(row["score"]), rank))
-    return results
+) -> dict[str, float]:
+    q_vec = char_ngrams(question, n=3)
+    if not q_vec or not chunk_ids:
+        return {}
+    q_norm = math.sqrt(sum(v * v for v in q_vec.values()))
+    if q_norm == 0.0:
+        return {}
+
+    scores: dict[str, float] = {}
+    for cid, text in zip(chunk_ids, texts, strict=True):
+        d_vec = char_ngrams(text, n=3)
+        if not d_vec:
+            continue
+        dot = sum(v * d_vec[k] for k, v in q_vec.items() if k in d_vec)
+        if dot <= 0:
+            continue
+        d_norm = math.sqrt(sum(v * v for v in d_vec.values()))
+        sim = dot / (q_norm * d_norm)
+        if sim > 0.0:
+            scores[cid] = sim
+    return scores
 
 
-def _rrf(
-    semantic: list[tuple[ChunkRecord, float, int]],
-    keyword: list[tuple[ChunkRecord, float, int]],
-) -> list[RetrievedExcerpt]:
-    chunk_map: dict[str, ChunkRecord] = {}
-    fused: dict[str, float] = {}
-    vector_meta: dict[str, tuple[float, int]] = {}
-    fts_meta: dict[str, tuple[float, int]] = {}
-
-    for chunk, score, rank in semantic:
-        chunk_map[chunk.id] = chunk
-        fused[chunk.id] = fused.get(chunk.id, 0.0) + 1.0 / (RRF_K + rank)
-        vector_meta[chunk.id] = (score, rank)
-
-    for chunk, score, rank in keyword:
-        chunk_map[chunk.id] = chunk
-        fused[chunk.id] = fused.get(chunk.id, 0.0) + 1.0 / (RRF_K + rank)
-        fts_meta[chunk.id] = (score, rank)
-
-    ordered = sorted(
-        fused,
-        key=lambda chunk_id: (-fused[chunk_id], chunk_map[chunk_id].chunk_index),
+def _fts_scores(
+    book_id: str,
+    query_tokens: list[str],
+    db_path: Path | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> dict[str, float]:
+    if not query_tokens:
+        return {}
+    safe_terms = [
+        cleaned for tok in dict.fromkeys(query_tokens) if (cleaned := tok.replace('"', ""))
+    ]
+    if not safe_terms:
+        return {}
+    fts_query = " OR ".join(f'"{term}"' for term in safe_terms)
+    rows = db.fts_search(
+        book_id,
+        fts_query,
+        limit=CANDIDATE_K,
+        db_path=db_path,
+        connection=connection,
     )
+    return {str(row["chunk_id"]): float(row["score"]) for row in rows}
+
+
+def retrieve_note_excerpts(
+    book_id: str,
+    rows: list[sqlite3.Row],
+    question: str,
+    k: int = FINAL_K,
+    db_path: Path | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> list[RetrievedExcerpt]:
+    if not rows or not question.strip():
+        return []
+
+    # Structure-of-Arrays extraction avoids per-chunk dataclass churn on retrieval.
+    chunk_ids = [str(row["id"]) for row in rows]
+    texts = [str(row["text"]) for row in rows]
+    order_index = {str(row["id"]): int(row["chunk_index"]) for row in rows}
+    text_by_id = dict(zip(chunk_ids, texts, strict=True))
+    doc_tokens = [tokenize_unicode(text) for text in texts]
+
+    query_tokens = tokenize_unicode(question)
+    bm25 = _bm25_scores(chunk_ids, doc_tokens, query_tokens)
+    ngram = _ngram_cosine_scores(chunk_ids, texts, question)
+    fts = _fts_scores(book_id, query_tokens, db_path=db_path, connection=connection)
+
+    bm25_ranked = sorted(bm25, key=lambda cid: -bm25[cid])
+    ngram_ranked = sorted(ngram, key=lambda cid: -ngram[cid])
+    fts_ranked = sorted(fts, key=lambda cid: -fts[cid])
+
+    rrf_k = 30
+    fused: dict[str, float] = {}
+    for rank, cid in enumerate(bm25_ranked, start=1):
+        fused[cid] = fused.get(cid, 0.0) + 1.2 / (rrf_k + rank)
+    for rank, cid in enumerate(ngram_ranked, start=1):
+        fused[cid] = fused.get(cid, 0.0) + 1.0 / (rrf_k + rank)
+    for rank, cid in enumerate(fts_ranked, start=1):
+        fused[cid] = fused.get(cid, 0.0) + 0.8 / (rrf_k + rank)
+
+    ordered = sorted(fused, key=lambda cid: (-fused[cid], order_index[cid]))
+    bm25_ranks = {cid: i for i, cid in enumerate(bm25_ranked, start=1)}
+    ngram_ranks = {cid: i for i, cid in enumerate(ngram_ranked, start=1)}
+    fts_ranks = {cid: i for i, cid in enumerate(fts_ranked, start=1)}
+
     results: list[RetrievedExcerpt] = []
-    for chunk_id in ordered:
-        chunk = chunk_map[chunk_id]
-        vector_score, vector_rank = vector_meta.get(chunk_id, (None, None))
-        fts_score, fts_rank = fts_meta.get(chunk_id, (None, None))
+    for cid in ordered[:k]:
+        if bm25.get(cid, 0.0) <= 0.0 and ngram.get(cid, 0.0) < 0.08 and fts.get(cid, 0.0) <= 0.0:
+            continue
         results.append(
             RetrievedExcerpt(
-                chunk_id=chunk.id,
-                start_ms=chunk.start_ms,
-                end_ms=chunk.end_ms,
-                text=chunk.text,
-                rrf_score=fused[chunk_id],
-                vector_score=vector_score,
-                vector_rank=vector_rank,
-                fts_score=fts_score,
-                fts_rank=fts_rank,
+                chunk_id=cid,
+                text=text_by_id[cid],
+                rrf_score=round(fused[cid], 6),
+                vector_score=round(ngram[cid], 4) if cid in ngram else None,
+                vector_rank=ngram_ranks.get(cid),
+                fts_score=round(bm25[cid], 4) if cid in bm25 else fts.get(cid),
+                fts_rank=bm25_ranks.get(cid) or fts_ranks.get(cid),
             )
         )
     return results
-
-
-def _overlap_ratio(chunk: ChunkRecord, start_ms: int, end_ms: int) -> float:
-    overlap_start = max(chunk.start_ms, start_ms)
-    overlap_end = min(chunk.end_ms, end_ms)
-    if overlap_end <= overlap_start:
-        return 0.0
-    duration = max(1, chunk.end_ms - chunk.start_ms)
-    return (overlap_end - overlap_start) / duration
-
-
-def _segment_excerpts(
-    excerpt: RetrievedExcerpt,
-    chunk: ChunkRecord,
-    buffer_start: int,
-    t_ms: int,
-) -> list[RetrievedExcerpt]:
-    """Split a buffer-overlapping excerpt into its segments outside the buffer.
-
-    Dropping a chunk that mostly overlaps the buffer also drops unique evidence
-    in the part outside it (for example the opening of a chunk whose tail the
-    buffer already covers). Clipping keeps that evidence while still avoiding
-    repetition of buffer text in the prompt.
-    """
-    segment_ranges = [
-        (chunk.start_ms, min(buffer_start, chunk.end_ms)),
-        (max(t_ms, chunk.start_ms), chunk.end_ms),
-    ]
-    words = db.get_chunk_word_rows(chunk.id)
-    tokens = chunk.text.split()
-    segments: list[RetrievedExcerpt] = []
-    for seg_start, seg_end in segment_ranges:
-        if seg_end <= seg_start:
-            continue
-        if len(tokens) == len(words):
-            positions = [
-                index
-                for index, row in enumerate(words)
-                if seg_start <= int(row["start_ms"]) < seg_end
-            ]
-            if not positions:
-                continue
-            text = " ".join(tokens[positions[0] : positions[-1] + 1])
-        else:
-            # Token/timing misalignment: keep the full text rather than lose evidence.
-            text = chunk.text
-        segments.append(
-            RetrievedExcerpt(
-                chunk_id=excerpt.chunk_id,
-                start_ms=seg_start,
-                end_ms=seg_end,
-                text=text,
-                rrf_score=excerpt.rrf_score,
-                vector_score=excerpt.vector_score,
-                vector_rank=excerpt.vector_rank,
-                fts_score=excerpt.fts_score,
-                fts_rank=excerpt.fts_rank,
-            )
-        )
-    return segments
 
 
 def build_context(
     book: db.BookRecord,
-    t_ms: int,
-    mode: str,
     question: str = "",
     recent_turns: list[tuple[str, str]] | None = None,
     db_path: Path | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> ContextResult:
-    buffer_ms, final_k = get_prompt_budget()
-    t = min(max(0, t_ms), book.duration_ms)
-    buffer_start = max(0, t - buffer_ms)
-
-    immediate_words = _words(
-        db.get_word_rows(book.id, start_ms=buffer_start, end_ms=t, db_path=db_path)
+    rows = db.get_chunk_rows(book.id, db_path=db_path, connection=connection)
+    retrieved = retrieve_note_excerpts(
+        book_id=book.id,
+        rows=rows,
+        question=question,
+        k=FINAL_K,
+        db_path=db_path,
+        connection=connection,
     )
-    immediate_text = " ".join(word.word for word in immediate_words)
-
-    if mode == "story":
-        eligible_rows = [
-            row for row in db.get_chunk_rows(book.id, db_path=db_path) if row["end_ms"] <= t
-        ]
-        blocked_chunks = db.count_chunks_after(book.id, t, db_path=db_path)
-        active_chunk = db.get_active_chunk(book.id, t, db_path=db_path)
-        active_chunk_truncated = active_chunk is not None
-        cutoff_ms = t
-        fts_end_ms = t
-    else:
-        eligible_rows = db.get_chunk_rows(book.id, db_path=db_path)
-        blocked_chunks = 0
-        active_chunk = None
-        active_chunk_truncated = False
-        cutoff_ms = book.duration_ms
-        fts_end_ms = None
-
-    eligible_chunks = _chunks(eligible_rows)
-    chunks_by_id = {chunk.id: chunk for chunk in eligible_chunks}
-    retrieved: list[RetrievedExcerpt] = []
-
-    if question.strip() and eligible_chunks:
-        query_vector = get_embedder().encode_query(question)
-        semantic = _top_semantic(eligible_chunks, query_vector)
-        keyword = _top_fts(book.id, question, fts_end_ms, chunks_by_id)
-        fused = _rrf(semantic, keyword)
-        retrieved = []
-        for excerpt in fused:
-            chunk = chunks_by_id[excerpt.chunk_id]
-            if _overlap_ratio(chunk, buffer_start, t) < 0.5:
-                retrieved.append(excerpt)
-            else:
-                retrieved.extend(_segment_excerpts(excerpt, chunk, buffer_start, t))
-        retrieved = retrieved[:final_k]
-
-    if mode == "story":
-        history: list[tuple[str, str]] = []
-    else:
-        history = (recent_turns or [])[-2:]
-
+    history = (recent_turns or [])[-2:]
     prompt = render_prompt(
-        mode=mode,
         book=book,
-        immediate_text=immediate_text,
         retrieved=retrieved,
         question=question,
-        t_ms=t,
         recent_turns=history,
     )
-
-    preview = ContextPreview(
-        t_ms=t,
-        cutoff_ms=cutoff_ms,
-        buffer_start_ms=buffer_start,
-        immediate_text=immediate_text,
-        immediate_words=immediate_words,
-        retrieved=retrieved,
-        blocked_chunks=blocked_chunks,
-        active_chunk_id=active_chunk["id"] if active_chunk else None,
-        active_chunk_truncated=active_chunk_truncated,
-        mode="story" if mode == "story" else "study",
+    return ContextResult(
+        preview=ContextPreview(retrieved=retrieved),
+        prompt=prompt,
+        retrieved_chunks=retrieved,
     )
-    return ContextResult(preview=preview, prompt=prompt, retrieved_chunks=retrieved)
-
-
-def retrieval_ready() -> bool:
-    return (settings.embedding_model_dir / "model.safetensors").exists()

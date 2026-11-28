@@ -1,41 +1,30 @@
 from __future__ import annotations
 
 import base64
-import concurrent.futures
 import json
 import os
 import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
-from fastapi import APIRouter, File, Form, UploadFile
+import httpx
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from backend.app import db
 from backend.app.config import settings
 from backend.app.errors import ApiError
-from backend.app.prompts import (
-    STORY_REFUSAL,
-    finalize_answer,
-    should_refuse_story,
-    split_sentences,
-    strip_spoken_preamble,
-    take_first_tts_chunk,
-)
-from backend.app.schemas import HistoryTurn, Mode
+from backend.app.prompts import finalize_answer
+from backend.app.schemas import HistoryTurn
 from backend.app.services.audio import (
-    VOICE_TYPES,
-    AudioValidationError,
-    validate_voice_clip,
+    MediaValidationError,
+    detect_voice_suffix,
+    validate_wav_duration,
 )
-from backend.app.services.embeddings import EmbeddingUnavailable
-from backend.app.services.llm import LLMUnavailable, get_llm
 from backend.app.services.retrieval import build_context
-from backend.app.services.stt import STTUnavailable, get_stt
-from backend.app.services.tts import TTSUnavailable, get_tts
+from backend.app.services.sarvam import SarvamServiceError, get_pipeline
 
 router = APIRouter(prefix="/api", tags=["voice"])
 
@@ -64,239 +53,107 @@ def _parse_history(raw: str | None) -> list[HistoryTurn]:
     return turns
 
 
-def _complete_sentences(buffer: str) -> tuple[list[str], str]:
-    sentences = split_sentences(buffer)
-    if len(sentences) <= 1:
-        return [], buffer
-    return sentences[:-1], sentences[-1]
-
-
-def _audio_event(
-    tts: Any,
-    sentence: str,
-    seq: int,
-) -> tuple[dict[str, object], int]:
-    synthesis_started = time.perf_counter()
-    wav = tts.wav_bytes(sentence, voice="af_heart")
-    elapsed = int((time.perf_counter() - synthesis_started) * 1000)
-    return (
-        {
-            "type": "audio",
-            "seq": seq,
-            "text": sentence,
-            "wav_b64": base64.b64encode(wav).decode("ascii"),
-            "sample_rate": SAMPLE_RATE,
-        },
-        elapsed,
-    )
-
-
-def _book_hotwords(book: db.BookRecord) -> list[str] | None:
-    """Stored per-book terms for STT biasing; Phonon accepts at most 25."""
-    if not book.hotwords_json:
-        return None
-    try:
-        payload = json.loads(book.hotwords_json)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(payload, list):
-        return None
-    terms = [str(term).strip() for term in payload if str(term).strip()]
-    return terms[:25] or None
-
-
 def _voice_events(
     book: db.BookRecord,
     audio_path: Path,
-    t_ms: int,
-    mode: Mode,
+    filename: str,
+    sample_id: str | None,
     history: list[HistoryTurn],
+    http_client: httpx.Client | None = None,
 ) -> Iterator[str]:
     started = time.perf_counter()
-    stt_ms = 0
-    retrieval_ms = 0
-    llm_first_token_ms = 0
-    tts_first_sentence_ms = 0
-    audio_seq = 0
-    first_audio = True
+    pipeline = get_pipeline(http_client)
 
     try:
         yield _event({"type": "status", "stage": "transcribing"})
         try:
-            transcript, _ = get_stt().transcribe(
-                audio_path, hotwords=_book_hotwords(book), word_timestamps=False
+            transcript = pipeline.transcribe(
+                audio_path,
+                filename=filename,
+                sample_hint=sample_id,
             )
-        except STTUnavailable as exc:
-            yield _event({"type": "error", "code": "not_ready", "message": str(exc)})
-            yield _event({"type": "done"})
-            return
-        except Exception as exc:
+        except SarvamServiceError as exc:
             yield _event({"type": "error", "code": "stt_failed", "message": str(exc)})
             yield _event({"type": "done"})
             return
         stt_ms = int((time.perf_counter() - started) * 1000)
+
         if not transcript.strip():
             yield _event(
-                {"type": "error", "code": "mic_empty", "message": "I did not catch any speech"}
+                {
+                    "type": "error",
+                    "code": "mic_empty",
+                    "message": "குரல் தெளிவாகப் பதிவாகவில்லை. மீண்டும் முயற்சிக்கவும்.",
+                }
             )
             yield _event({"type": "done"})
             return
         yield _event({"type": "transcript", "text": transcript})
 
         retrieval_started = time.perf_counter()
-        try:
-            context = build_context(
-                book=book,
-                t_ms=t_ms,
-                mode=mode,
-                question=transcript,
-                recent_turns=[(turn.question, turn.answer) for turn in history],
-            )
-        except EmbeddingUnavailable as exc:
-            yield _event({"type": "error", "code": "not_ready", "message": str(exc)})
-            yield _event({"type": "done"})
-            return
+        context = build_context(
+            book=book,
+            question=transcript,
+            recent_turns=[(turn.question, turn.answer) for turn in history],
+        )
         retrieval_ms = int((time.perf_counter() - retrieval_started) * 1000)
         preview = context.preview.model_dump(mode="json")
         preview["type"] = "context"
         yield _event(preview)
 
+        yield _event({"type": "status", "stage": "thinking"})
+        llm_started = time.perf_counter()
+        excerpts = [ex.text for ex in context.retrieved_chunks]
         try:
-            tts = get_tts()
-        except TTSUnavailable as exc:
-            yield _event({"type": "error", "code": "tts_failed", "message": str(exc)})
-            tts = None
-        except Exception as exc:
-            yield _event({"type": "error", "code": "tts_failed", "message": str(exc)})
-            tts = None
+            raw_answer = pipeline.answer_from_notes(
+                question=transcript,
+                messages=context.prompt,
+                excerpts=excerpts,
+            )
+        except SarvamServiceError as exc:
+            yield _event({"type": "error", "code": "llm_failed", "message": str(exc)})
+            yield _event({"type": "done"})
+            return
 
-        fast_refusal = mode == "story" and should_refuse_story(
-            context.preview.immediate_text,
-            context.preview.retrieved,
-            transcript,
+        llm_ms = int((time.perf_counter() - llm_started) * 1000)
+        answer = finalize_answer(raw_answer)
+        yield _event({"type": "answer", "text": answer})
+
+        db.create_lore_entry(
+            book_id=book.id,
+            question=transcript,
+            answer=answer,
+            retrieved_chunk_ids=[c.chunk_id for c in context.preview.retrieved],
         )
-        sentence_buffer = ""
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            pending_audio: list[concurrent.futures.Future[tuple[dict[str, object], int]]] = []
+        tts_started = time.perf_counter()
+        try:
+            wav_bytes = pipeline.synthesize(
+                answer,
+                question=transcript,
+                excerpts=excerpts,
+            )
+        except SarvamServiceError as exc:
+            yield _event({"type": "error", "code": "tts_failed", "message": str(exc)})
+            yield _event({"type": "done"})
+            return
+        tts_ms = int((time.perf_counter() - tts_started) * 1000)
 
-            def _drain_ready_audio() -> Iterator[str]:
-                nonlocal first_audio, tts_first_sentence_ms, tts
-                while pending_audio and pending_audio[0].done():
-                    future = pending_audio.pop(0)
-                    try:
-                        event, elapsed = future.result()
-                    except Exception as exc:
-                        yield _event({"type": "error", "code": "tts_failed", "message": str(exc)})
-                        tts = None
-                        break
-                    if first_audio:
-                        tts_first_sentence_ms = elapsed
-                        first_audio = False
-                    yield _event(event)
-
-            if fast_refusal:
-                answer = STORY_REFUSAL
-                sentence_buffer = answer
-                db.create_lore_entry(
-                    book_id=book.id,
-                    t_ms=t_ms,
-                    mode=mode,
-                    question=transcript,
-                    answer=answer,
-                    retrieved_chunk_ids=[c.chunk_id for c in context.preview.retrieved],
-                )
-                yield _event({"type": "answer_delta", "text": answer})
-                yield _event({"type": "answer", "text": answer})
-            else:
-                yield _event({"type": "status", "stage": "thinking"})
-                try:
-                    llm = get_llm()
-                except LLMUnavailable as exc:
-                    yield _event({"type": "error", "code": "not_ready", "message": str(exc)})
-                    yield _event({"type": "done"})
-                    return
-                except Exception as exc:
-                    yield _event({"type": "error", "code": "llm_failed", "message": str(exc)})
-                    yield _event({"type": "done"})
-                    return
-
-                llm_started = time.perf_counter()
-                accumulated: list[str] = []
-                first_token_seen = False
-                try:
-                    for delta in llm.stream(context.prompt):
-                        if not first_token_seen:
-                            llm_first_token_ms = int((time.perf_counter() - llm_started) * 1000)
-                            first_token_seen = True
-                        accumulated.append(delta)
-                        yield _event({"type": "answer_delta", "text": delta})
-                        sentence_buffer += delta
-                        if first_audio and tts is not None and sentence_buffer.strip():
-                            spoken = strip_spoken_preamble(sentence_buffer)
-                            chunk, sentence_buffer = take_first_tts_chunk(spoken)
-                            if chunk:
-                                try:
-                                    event, elapsed = _audio_event(tts, chunk, audio_seq)
-                                except Exception as exc:
-                                    yield _event(
-                                        {"type": "error", "code": "tts_failed", "message": str(exc)}
-                                    )
-                                    tts = None
-                                else:
-                                    tts_first_sentence_ms = elapsed
-                                    first_audio = False
-                                    yield _event(event)
-                                    audio_seq += 1
-                        completed, sentence_buffer = _complete_sentences(sentence_buffer)
-                        for sentence in completed:
-                            if tts is None or not sentence.strip():
-                                continue
-                            pending_audio.append(
-                                pool.submit(_audio_event, tts, sentence, audio_seq)
-                            )
-                            audio_seq += 1
-                        yield from _drain_ready_audio()
-                    answer = finalize_answer("".join(accumulated), mode)
-                except Exception as exc:
-                    yield _event({"type": "error", "code": "llm_failed", "message": str(exc)})
-                    yield _event({"type": "done"})
-                    return
-                yield _event({"type": "answer", "text": answer})
-                db.create_lore_entry(
-                    book_id=book.id,
-                    t_ms=t_ms,
-                    mode=mode,
-                    question=transcript,
-                    answer=answer,
-                    retrieved_chunk_ids=[c.chunk_id for c in context.preview.retrieved],
-                )
-
-            if tts is not None and sentence_buffer.strip():
-                for sentence in split_sentences(sentence_buffer):
-                    if not sentence.strip():
-                        continue
-                    pending_audio.append(pool.submit(_audio_event, tts, sentence, audio_seq))
-                    audio_seq += 1
-
-            while pending_audio:
-                future = pending_audio.pop(0)
-                try:
-                    event, elapsed = future.result()
-                except Exception as exc:
-                    yield _event({"type": "error", "code": "tts_failed", "message": str(exc)})
-                    tts = None
-                    break
-                if first_audio:
-                    tts_first_sentence_ms = elapsed
-                    first_audio = False
-                yield _event(event)
+        yield _event(
+            {
+                "type": "audio",
+                "seq": 0,
+                "text": answer,
+                "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                "sample_rate": SAMPLE_RATE,
+            }
+        )
 
         timings = {
             "stt_ms": stt_ms,
             "retrieval_ms": retrieval_ms,
-            "llm_first_token_ms": llm_first_token_ms,
-            "tts_first_sentence_ms": tts_first_sentence_ms,
+            "llm_first_token_ms": llm_ms,
+            "tts_first_sentence_ms": tts_ms,
         }
         timings["total_ms"] = sum(timings.values())
         yield _event({"type": "timings", **timings})
@@ -307,25 +164,23 @@ def _voice_events(
 
 @router.post("/voice-query")
 def voice_query(
+    req: Request,
     audio: UploadFile = File(...),
     book_id: str = Form(...),
-    t_ms: int = Form(...),
-    mode: Mode = Form(...),
     history: str | None = Form(default=None),
+    sample_id: str | None = Form(default=None),
 ) -> StreamingResponse:
     book = db.get_book(book_id)
     if book is None:
-        raise ApiError(404, "book_not_found", f"Book not found: {book_id}")
-    if t_ms < 0:
-        raise ApiError(400, "invalid_t_ms", "t_ms must be non-negative")
+        raise ApiError(404, "book_not_found", f"Notes not found: {book_id}")
     turns = _parse_history(history)
 
-    clean_type = audio.content_type.split(";")[0].strip().lower() if audio.content_type else ""
-    suffix = Path(audio.filename or "").suffix
-    if clean_type in VOICE_TYPES:
-        suffix = VOICE_TYPES[clean_type]
-    elif not suffix:
-        suffix = ".wav"
+    filename = audio.filename or "question.wav"
+    try:
+        suffix = detect_voice_suffix(filename, audio.content_type)
+    except MediaValidationError as exc:
+        raise ApiError(400, exc.code, exc.message) from exc
+
     descriptor, name = tempfile.mkstemp(prefix="melo-voice-", suffix=suffix)
     path = Path(name)
     size = 0
@@ -334,18 +189,13 @@ def voice_query(
             while chunk := audio.file.read(CHUNK_SIZE):
                 size += len(chunk)
                 if size > settings.max_voice_bytes:
-                    raise AudioValidationError("clip_too_large", "Voice clip exceeds 2 MB")
+                    raise MediaValidationError("clip_too_large", "Voice clip exceeds 2 MB")
                 temporary.write(chunk)
         if size == 0:
-            raise AudioValidationError("mic_empty", "No audio was recorded")
-        validate_voice_clip(
-            path,
-            audio.content_type,
-            size,
-            settings.max_voice_bytes,
-            settings.max_voice_duration_ms,
-        )
-    except AudioValidationError as exc:
+            raise MediaValidationError("mic_empty", "No audio was recorded")
+        if suffix == ".wav" and not (settings.is_fallback and sample_id):
+            validate_wav_duration(path, settings.max_voice_duration_ms)
+    except MediaValidationError as exc:
         path.unlink(missing_ok=True)
         status = 413 if exc.code == "clip_too_large" else 400
         raise ApiError(status, exc.code, exc.message) from exc
@@ -354,7 +204,14 @@ def voice_query(
         raise
 
     return StreamingResponse(
-        _voice_events(book, path, t_ms, mode, turns),
+        _voice_events(
+            book,
+            path,
+            filename,
+            sample_id,
+            turns,
+            getattr(req.app.state, "http_client", None),
+        ),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

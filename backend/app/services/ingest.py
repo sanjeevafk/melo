@@ -7,21 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from backend.app import db
-from backend.app.services.embeddings import EMBEDDING_DIM, get_embedder
-from backend.app.services.stt import BaseSTT, TranscriptWord, get_batch_stt
+from backend.app.prompts import split_sentences
+from backend.app.services.document import ParsedDocument
 
-MAX_CHUNK_WORDS = 120
-MAX_CHUNK_MS = 45_000
-
-
-@dataclass(frozen=True)
-class WordTimingInput:
-    word: str
-    start_ms: int
-    end_ms: int
+MAX_CHUNK_WORDS = 95
 
 
 @dataclass(frozen=True)
@@ -31,93 +21,66 @@ class IngestResult:
     words: int
 
 
-def _source_tokens(source_text: str) -> list[str]:
-    return re.findall(r"\S+", source_text)
+def _chunk_text_block(text: str, max_words: int = MAX_CHUNK_WORDS) -> list[str]:
+    """Split a section into coherent study chunks on paragraph and sentence boundaries."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    chunks: list[str] = []
+    current: list[str] = []
+    current_words = 0
+
+    for para in paragraphs:
+        sentences = split_sentences(para.replace("\n", " ")) or [para.replace("\n", " ")]
+        for sentence in sentences:
+            words_in_sent = len(sentence.split())
+            if current and current_words + words_in_sent > max_words:
+                chunks.append(" ".join(current))
+                current = [sentence]
+                current_words = words_in_sent
+            else:
+                current.append(sentence)
+                current_words += words_in_sent
+        if current and current_words >= max_words // 2:
+            chunks.append(" ".join(current))
+            current = []
+            current_words = 0
+
+    if current:
+        chunks.append(" ".join(current))
+    return chunks
 
 
-def _coerce_words(words: list[TranscriptWord] | list[WordTimingInput]) -> list[WordTimingInput]:
-    result = []
-    for word in words:
-        if not word.word.strip():
-            continue
-        result.append(
-            WordTimingInput(
-                word=word.word.strip(),
-                start_ms=max(0, int(word.start_ms)),
-                end_ms=max(int(word.start_ms) + 1, int(word.end_ms)),
-            )
-        )
-    return result
-
-
-def _chunk_ranges(words: list[WordTimingInput]) -> list[tuple[int, int]]:
-    ranges: list[tuple[int, int]] = []
-    start = 0
-    while start < len(words):
-        end = start
-        while end < len(words) and end - start < MAX_CHUNK_WORDS:
-            if end > start and words[end].end_ms - words[start].start_ms > MAX_CHUNK_MS:
-                break
-            end += 1
-        if end == start:
-            end = start + 1
-        ranges.append((start, end))
-        start = end
-    return ranges
-
-
-def ingest_book(
+def ingest_notes(
     *,
     book_id: str,
-    title: str,
-    author: str | None,
-    audio_path: Path,
-    duration_ms: int,
-    source_text: str,
-    source_type: str,
-    default_mode: str,
+    doc: ParsedDocument,
+    source_type: str = "note_upload",
     provenance: dict[str, Any] | None = None,
     hotwords: list[str] | None = None,
-    words: list[TranscriptWord] | list[WordTimingInput] | None = None,
-    chapter: int | None = None,
-    chapters: list[Any] | None = None,
     db_path: Path | None = None,
-    stt: BaseSTT | None = None,
 ) -> IngestResult:
-    if not audio_path.exists():
-        raise FileNotFoundError(f"Audio not found: {audio_path}")
-    if source_type not in {"demo_audio", "audio_upload", "document_tts"}:
+    """Chunk and index a parsed Tamil/English study document into SQLite + FTS5."""
+    if source_type not in {"demo_notes", "note_upload"}:
         raise ValueError(f"Unsupported source_type: {source_type}")
-    if default_mode not in {"story", "study"}:
-        raise ValueError(f"Unsupported default_mode: {default_mode}")
-    eff_source_type = "audio_upload" if source_type == "document_tts" else source_type
 
-    if words is None:
-        engine = stt or get_batch_stt()
-        transcript, words = engine.transcribe(audio_path, hotwords=hotwords)
-        if not source_text:
-            source_text = transcript
+    chunk_entries: list[tuple[int, str]] = []
+    chapters_meta: list[dict[str, object]] = []
+    for ch_idx, chapter in enumerate(doc.chapters, start=1):
+        prefix = f"{chapter.title}: " if chapter.title and chapter.title != doc.title else ""
+        parts = _chunk_text_block(chapter.text)
+        for part_idx, part in enumerate(parts):
+            needs_prefix = part_idx == 0 and prefix and not part.startswith(chapter.title)
+            text = f"{prefix}{part}" if needs_prefix else part
+            chunk_entries.append((ch_idx, text))
+        chapters_meta.append({"id": ch_idx, "title": chapter.title})
 
-    word_timings = _coerce_words(words)
-    if not word_timings:
-        raise ValueError("No words to ingest")
-
-    tokens = _source_tokens(source_text)
-    text_tokens = (
-        tokens if len(tokens) == len(word_timings) else [word.word for word in word_timings]
-    )
-    ranges = _chunk_ranges(word_timings)
-
-    chunk_texts = [" ".join(text_tokens[start:end]) for start, end in ranges]
-    embedder = get_embedder()
-    embeddings = embedder.encode_documents(chunk_texts)
-    if embeddings.shape != (len(chunk_texts), EMBEDDING_DIM):
-        raise ValueError("Embedding model returned an unexpected shape")
+    if not chunk_entries:
+        raise ValueError("No readable text chunks found in document")
 
     db.init_db(db_path)
     now = datetime.now(UTC).isoformat()
     hotwords_json = json.dumps(hotwords, ensure_ascii=False) if hotwords else None
     provenance_json = json.dumps(provenance, ensure_ascii=False) if provenance else None
+    total_words = sum(len(text.split()) for _, text in chunk_entries)
 
     with db.get_connection(db_path) as connection:
         existing = connection.execute(
@@ -132,81 +95,33 @@ def ingest_book(
         connection.execute(
             """
             INSERT INTO books (
-              id, title, author, source_type, default_mode, duration_ms,
-              audio_path, hotwords_json, provenance_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              id, title, author, source_type, hotwords_json, provenance_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 book_id,
-                title,
-                author,
-                eff_source_type,
-                default_mode,
-                int(duration_ms),
-                str(audio_path),
+                doc.title,
+                doc.author,
+                source_type,
                 hotwords_json,
                 provenance_json,
                 now,
             ),
         )
 
-        for index, ((start, end), chunk_text, embedding) in enumerate(
-            zip(ranges, chunk_texts, embeddings, strict=True)
-        ):
-            chunk_id = f"{book_id}:c{index:04d}"
-            start_ms = word_timings[start].start_ms
-            end_ms = max(start_ms + 1, word_timings[end - 1].end_ms)
-            chunk_chapter = chapter
-            if chapters:
-                for ch in chapters:
-                    ch_id = getattr(ch, "id", None) or (
-                        ch.get("id") if isinstance(ch, dict) else None
-                    )
-                    ch_start = getattr(ch, "start_ms", None) or (
-                        ch.get("start_ms") if isinstance(ch, dict) else 0
-                    )
-                    ch_end = getattr(ch, "end_ms", None) or (
-                        ch.get("end_ms") if isinstance(ch, dict) else 0
-                    )
-                    if ch_start <= start_ms < ch_end:
-                        chunk_chapter = ch_id
-                        break
-            vector = np.asarray(embedding, dtype=np.float32)
-            connection.execute(
-                """
-                INSERT INTO chunks (
-                  id, book_id, chunk_index, chapter, start_ms, end_ms, text,
-                  embedding, embedding_dim
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    chunk_id,
-                    book_id,
-                    index,
-                    chunk_chapter,
-                    start_ms,
-                    end_ms,
-                    chunk_text,
-                    vector.tobytes(),
-                    EMBEDDING_DIM,
-                ),
-            )
-            connection.execute(
-                "INSERT INTO chunks_fts (chunk_id, text) VALUES (?, ?)",
-                (chunk_id, chunk_text),
-            )
-            for word_index in range(start, end):
-                word = word_timings[word_index]
-                connection.execute(
-                    """
-                    INSERT INTO words (book_id, chunk_id, idx, word, start_ms, end_ms)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (book_id, chunk_id, word_index, word.word, word.start_ms, word.end_ms),
-                )
+        chunk_rows = [
+            (f"{book_id}:c{index:04d}", book_id, index, chapter_id, chunk_text)
+            for index, (chapter_id, chunk_text) in enumerate(chunk_entries)
+        ]
+        connection.executemany(
+            "INSERT INTO chunks (id, book_id, chunk_index, chapter, text) VALUES (?, ?, ?, ?, ?)",
+            chunk_rows,
+        )
+        connection.executemany(
+            "INSERT INTO chunks_fts (chunk_id, text) VALUES (?, ?)",
+            [(cid, text) for cid, _, _, _, text in chunk_rows],
+        )
         connection.commit()
+        db.save_chapters(book_id, chapters_meta, db_path, connection=connection)
 
-    if chapters:
-        db.save_chapters(book_id, chapters, db_path)
-
-    return IngestResult(book_id=book_id, chunks=len(ranges), words=len(word_timings))
+    return IngestResult(book_id=book_id, chunks=len(chunk_entries), words=total_words)

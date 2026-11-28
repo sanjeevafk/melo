@@ -1,96 +1,73 @@
-# Melo
+# Melo — Tamil Class 10 Science Voice Study Companion
 
-**Zero-spoiler, voice-first audiobook companion. Local temporal RAG, open weights.**
+**Voice-first study companion for Tamil-medium Class 10 Science (`ta-IN`) students, powered by Sarvam AI.**
 
-Melo limits what it knows to your listening position (`t <= current_ms`). Hold Space (or tap the mic) mid-book to ask who a character is or what just happened, and it answers out loud without spoiling what comes next.
+A student speaks a Science question in Tamil, Melo retrieves the relevant sections from their own uploaded study notes, and speaks the answer back in Tamil.
 
-## Features
+---
 
-- **Temporal spoiler shield:** chunks after the playhead are filtered out before retrieval, and questions about the future get a fixed refusal.
-- **Voice loop:** push-to-talk or hands-free barge-in, about 2 s p50 voice-to-voice on a laptop CPU.
-- **Karaoke transcript:** word-level highlighting and seek; future text is dimmed in Story mode.
-- **Story / Study modes:** strict horizon, or whole-document synthesis with background knowledge marked `Beyond the document:`.
-- **Lore log:** your questions and answers, saved with timestamps.
-- **Bring your own content:** `.mp3`, `.m4a`, `.m4b` (chapters via `ffprobe`), `.epub`, `.pdf`, and scanned documents via OCR.
+## Scope
 
-## Models
+- **Language:** Tamil (`ta-IN`) only.
+- **Subject:** Class 10 Science (`10-ஆம் வகுப்பு அறிவியல்`) — bundled starter notes cover Optics (*ஒளியியல்*), Electricity / Ohm's Law (*மின்னோட்டவியல் — ஓம் விதி*), and Photosynthesis (*ஒளிச்சேர்க்கை*).
+- **Speech & LLM Provider:** Sarvam AI for Speech-to-Text (`saaras:v3`), Chat Completions (`sarvam-105b-conversations`), and Text-to-Speech (`bulbul:v3`, speaker `ritu`), configured strictly via environment variables.
+- **Offline Fallback Mode:** When `SARVAM_API_KEY` is not set, Melo starts automatically in offline fallback mode using bundled sample `.wav` questions, local Tamil Unicode note retrieval, and bundled spoken `.wav` answers.
 
-All open-weight and run locally. The LLM is swappable (see [Configuration](#configuration)).
+---
 
-| Role | Model |
-| --- | --- |
-| STT | [Phonon-2.5](https://huggingface.co/FermionResearch/Phonon-2.5), with faster-whisper fallback |
-| Batch STT (optional) | [Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) via any OpenAI/vLLM-compatible endpoint |
-| Embeddings | [EmbeddingGemma-2](https://huggingface.co/google/embeddinggemma-2) (256d) |
-| LLM | Gemma 4 (`gemma4:e2b`) via Ollama; offline Qwen2.5 GGUF via `llama-cpp-python` |
-| TTS | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) |
-| OCR | [Indra OCR](https://huggingface.co/datalab-to/indra-ocr) |
-
-## Performance
-
-Measured on a 13th Gen Intel i5, 16 GB RAM, CPU only (p50):
-
-| Stage | ms |
-| --- | ---: |
-| STT | 633 |
-| Retrieval | 109 |
-| LLM first token | 727 |
-| TTS first chunk | 522 |
-| **Total** | **1,970** |
-
-Spoiler gate: 20/20 adversarial questions refused without leaks ([EVALS.md](docs/EVALS.md)). Latency gate: CPU p50 ≤ 3 s, p95 ≤ 4 s ([BENCHMARKS.md](docs/BENCHMARKS.md)).
-
-## Quick start
-
-Requires Python 3.11/3.12 (`uv`), Node 20+, `ffmpeg`/`ffprobe`, and about 4 GB of disk.
+## One-Command Quick Start (No Secret Keys Required)
 
 ```bash
-make start      # install, fetch models, build web, ingest demo books, serve on :8000
+docker compose up --build
 ```
 
-Or run the dev loop (backend :8000, Vite :5173):
+Open **`http://localhost:8000`**.
+
+- On first boot, Melo seeds the bundled Tamil Class 10 Science notes (`class10-science-ta`) and sample audio clips automatically into SQLite.
+- With no `SARVAM_API_KEY` set, the header status badge reads **`Offline Fallback`**.
+
+### Optional: Live Sarvam AI Mode
+
+Export `SARVAM_API_KEY` in your shell before starting (never commit keys to the repo):
 
 ```bash
-make setup && make models && make assets && make dev
+SARVAM_API_KEY=your_sarvam_api_key docker compose up --build
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `make check` | Ruff, pytest, ESLint, TypeScript, Vitest |
-| `make e2e` | Playwright browser tests |
-| `make preflight` | Check environment, models, DB and ports |
-| `make bench-gate` | Latency benchmark with a CPU TTFA gate |
-| `make eval` | Spoiler-leak evaluation |
-| `make format` | Ruff and Prettier |
+Optional environment overrides (all read from process environment):
+- `SARVAM_LANGUAGE` (default: `ta-IN`)
+- `SARVAM_STT_MODEL` (default: `saaras:v3`)
+- `SARVAM_LLM_MODEL` (default: `sarvam-105b-conversations`)
+- `SARVAM_TTS_MODEL` (default: `bulbul:v3`)
+- `SARVAM_TTS_SPEAKER` (default: `ritu`)
 
-## Configuration
+*(If using rootless Podman with `docker compose` v2.40+, set `COMPOSE_BAKE=false`.)*
 
-Set `MELO_*` environment variables or copy [`.env.example`](.env.example) to `.env`. It lists every setting.
+---
 
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `MELO_PROFILE` | `cpu` | `cpu` or `gpu` |
-| `MELO_DATA_DIR` | `./data` | Models, books, `melo.db` |
-| `MELO_STT_PROVIDER` | `phonon` | `phonon` or `whisper` |
-| `MELO_BATCH_STT_PROVIDER` | `local` | `local` (faster-whisper) or `qwen3_asr` (set `MELO_QWEN3_ASR_ENDPOINT`) |
-| `MELO_LLM_PROVIDER` | `ollama` | `ollama`, `llama_cpp`, or `openai` (any OpenAI-compatible API) |
-| `MELO_LLM_ENDPOINT` / `MELO_LLM_API_KEY` / `MELO_LLM_MODEL` | | Endpoint, key and model for the chosen provider |
+## Demo Path
 
-Provider examples:
+1. Start the app with `docker compose up --build` and open `http://localhost:8000`.
+2. Confirm the header shows **`Offline Fallback`** (or **`Sarvam AI Live`** if `SARVAM_API_KEY` is set) and the bundled **`10-ஆம் வகுப்பு அறிவியல் — பாடக்குறிப்புகள்`** notes are loaded on the right.
+3. **Test Voice Flow (one click, no mic needed):** Click any bundled sample voice question button under **Bundled Sample Voice Questions** (for example **`ஓம் விதி என்றால் என்ன?`**).
+   - Melo sends the `.wav` clip to `POST /api/voice-query`.
+   - The app displays the transcribed Tamil question, highlights the matched excerpts in the notes panel, shows the grounded Tamil answer, and plays back the spoken `.wav` response.
+4. **Upload Custom Notes:** Click **Upload Notes**, choose a `.txt`, `.md`, `.pdf`, or `.epub` study note file, click **Upload & Index**, and ask a question from your uploaded notes via the mic (**Hold Space** or press the mic button) or the **Type in Tamil** box.
 
-| Provider | `PROVIDER` | `ENDPOINT` |
-| --- | --- | --- |
-| Ollama (default) | `ollama` | `http://localhost:11434` |
-| Bundled GGUF, offline | `llama_cpp` | none |
-| Groq (free tier) | `openai` | `https://api.groq.com/openai/v1` |
-| OpenRouter | `openai` | `https://openrouter.ai/api/v1` |
-| LM Studio | `openai` | `http://localhost:1234/v1` |
+---
 
-## Deployment
+## Smoke Test & Verification
 
-- **Docker:** `docker compose up --build`, then open `http://localhost:8000`. `./data` is mounted and weights download on first run.
-- **Azure Container Apps:** `azd auth login && azd up` deploys a scale-to-zero public demo URL from [`infra/`](infra/main.bicep). The first request after idling takes 1–3 minutes (cold start), and uploads reset on cold start. Demo books are baked into the image. To use Groq, run `azd env set MELO_LLM_PROVIDER openai` (plus `MELO_LLM_ENDPOINT` and `MELO_LLM_API_KEY`), then `azd provision`.
+Run the automated Docker Compose smoke test (starts the stack in fallback mode without `SARVAM_API_KEY`, uploads Tamil notes, posts a bundled sample `.wav` to `/api/voice-query`, verifies transcript, retrieved note context, and playable RIFF/WAVE spoken audio, then tears down):
 
-## Privacy and license
+```bash
+make smoke
+```
 
-STT, embeddings, retrieval and TTS run on your machine. A hosted LLM is used only if you configure one. There is no telemetry. Licensed under [Apache 2.0](LICENSE); demo texts are from Project Gutenberg and public research papers.
+Run local lint and unit tests (`uv` + `ffmpeg` — no Node/npm build required):
+
+```bash
+make check
+```
+
+Licensed under [Apache 2.0](LICENSE).

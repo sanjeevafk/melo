@@ -9,9 +9,11 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import REPO_ROOT, settings
-from backend.app.db import init_db
+from backend.app.db import book_count, init_db
 from backend.app.errors import ApiError
-from backend.app.routers import books, health, query, tts, upload, voice
+from backend.app.routers import books, health, query, samples, tts, upload, voice
+from backend.app.services.sarvam import create_http_client
+from scripts.ingest_assets import ingest_default_notes
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,20 +23,30 @@ logger = logging.getLogger("melo")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     settings.ensure_directories()
     try:
         init_db()
-        logger.info("SQLite ready at %s", settings.db_path)
+        if book_count() == 0 and (settings.tamil_assets_dir / "notes.txt").exists():
+            ingest_default_notes()
+        logger.info(
+            "Melo ready (%s mode, db=%s)",
+            "fallback" if settings.is_fallback else "live-sarvam",
+            settings.db_path,
+        )
     except Exception:
         logger.exception("SQLite initialization failed")
-    yield
+
+    with create_http_client() as http_client:
+        application.state.http_client = http_client
+        yield
+        application.state.http_client = None
 
 
 def create_app() -> FastAPI:
     application = FastAPI(
-        title="Melo",
-        version="0.1.0",
+        title="Melo — Tamil Class 10 Science Study Companion",
+        version="0.2.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -54,21 +66,17 @@ def create_app() -> FastAPI:
 
     application.include_router(health.router)
     application.include_router(books.router)
+    application.include_router(samples.router)
     application.include_router(query.router)
     application.include_router(tts.router)
     application.include_router(upload.router)
     application.include_router(voice.router)
-    application.mount(
-        "/media/books",
-        StaticFiles(directory=str(settings.books_dir)),
-        name="media",
-    )
-    dist_dir = REPO_ROOT / "web" / "dist"
-    if dist_dir.exists():
+    web_dir = REPO_ROOT / "web"
+    if web_dir.exists():
         application.mount(
             "/",
-            StaticFiles(directory=str(dist_dir), html=True),
-            name="spa",
+            StaticFiles(directory=str(web_dir), html=True),
+            name="web",
         )
     return application
 
