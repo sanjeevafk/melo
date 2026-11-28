@@ -1,0 +1,47 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+.env
+.env.*
+!.env.example
+
+node_modules/
+web/dist/
+web/.vite/
+web/playwright-report/
+web/test-results/
+web/blob-report/
+
+data/models/
+data/demo_cache/
+data/melo.db*
+data/books/*
+!data/books/styles-ch2/
+!data/books/styles-ch2/**
+!data/books/attention/
+!data/books/attention/**
+
+# Planning, design and implementation documents (keep benchmark reports)
+docs/*
+!docs/BENCHMARKS.md
+!docs/EVALS.md
+
+*.log
+.DS_Store
+.zcode/
+# Container cache dirs (written by the Docker entrypoint / compose volume)
+data/fermion-cache/
+data/hf-cache/
+
+# Local tooling state
+.claude/
+.deepeval/
+web/.vitest/
+.azure/
+demo/*.mp4
