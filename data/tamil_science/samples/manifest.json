@@ -7,12 +7,14 @@
       "id": "reflection",
       "title_ta": "ஒளி எதிரொளிப்பு விதிகள்",
       "question_ta": "ஒளி எதிரொளிப்பு விதிகள் என்ன?",
-      "answer_ta": "ஒளி எதிரொளிப்பில் இரண்டு முக்கிய விதிகள் உள்ளன. படுகதிர், எதிரொளிப்புக் கதிர் மற்றும் செங்குத்துக்கோடு ஆகிய மூன்றும் ஒரே தளத்தில் அமையும். மேலும் படுகோணமும் எதிரொளிப்புக் கோணமும் எப்போதும் சமமாக இருக்கும்.",
+      "answer_ta": "Reflection-la rendu main laws irukku. Incident ray, reflected ray, and normal moonume same plane-la irukkum. Angle of incidence always angle of reflection-ku equal-aa irukkum.",
       "keywords": [
         "எதிரொளிப்பு",
         "படுகோணம்",
         "படுகதிர்",
-        "reflection"
+        "விதிகள்",
+        "reflection",
+        "oli"
       ],
       "question_wav": "q_reflection.wav",
       "question_sha256": "d479026b019c7c6c682eeb3789b28dfccd34e83fbb2e78af15ebbd79ac43ac76",
@@ -23,7 +25,7 @@
       "id": "ohm",
       "title_ta": "ஓம் விதி",
       "question_ta": "ஓம் விதி என்றால் என்ன?",
-      "answer_ta": "மாறாத வெப்பநிலையில், ஒரு கடத்தியின் வழியே பாயும் மின்னோட்டம் அதன் இரு முனைகளுக்கு இடையே உள்ள மின்னழுத்த வேறுபாட்டிற்கு நேர்விகிதத்தில் இருக்கும். இதன் சமன்பாடு V சமம் I பெருக்கல் R ஆகும்.",
+      "answer_ta": "Ohm's law simple-aa sollanumna, constant temperature-la oru conductor vazhiya pogira current (I) voltage difference (V)-ku directly proportional-aa irukkum. Idhoda equation V = I × R.",
       "keywords": [
         "ஓம்",
         "மின்னோட்டம்",
@@ -40,7 +42,7 @@
       "id": "photosynthesis",
       "title_ta": "ஒளிச்சேர்க்கை",
       "question_ta": "ஒளிச்சேர்க்கை என்றால் என்ன?",
-      "answer_ta": "பசுந்தாவரங்கள் சூரிய ஒளி மற்றும் பச்சையத்தின் உதவியால் கார்பன் டை ஆக்சைடு மற்றும் நீரைப் பயன்படுத்தி குளுக்கோஸ் உணவு தயாரிக்கும் நிகழ்வு ஒளிச்சேர்க்கை ஆகும். இதில் ஆக்சிஜன் வெளியிடப்படுகிறது.",
+      "answer_ta": "Green plants sunlight and chlorophyll help-oda carbon dioxide and water use panni glucose food prepare panradhu dhaan photosynthesis. Indha process-la oxygen release aagum.",
       "keywords": [
         "ஒளிச்சேர்க்கை",
         "பச்சையம்",

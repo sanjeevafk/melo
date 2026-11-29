@@ -34,11 +34,11 @@ SAMPLES: tuple[SampleSpec, ...] = (
         title_ta="ஒளி எதிரொளிப்பு விதிகள்",
         question_ta="ஒளி எதிரொளிப்பு விதிகள் என்ன?",
         answer_ta=(
-            "ஒளி எதிரொளிப்பில் இரண்டு முக்கிய விதிகள் உள்ளன. "
-            "படுகதிர், எதிரொளிப்புக் கதிர் மற்றும் செங்குத்துக்கோடு ஆகிய மூன்றும் ஒரே தளத்தில் அமையும். "
-            "மேலும் படுகோணமும் எதிரொளிப்புக் கோணமும் எப்போதும் சமமாக இருக்கும்."
+            "Reflection-la rendu main laws irukku. Incident ray, reflected ray, and normal "
+            "moonume same plane-la irukkum. Angle of incidence always angle of reflection-ku "
+            "equal-aa irukkum."
         ),
-        keywords=("எதிரொளிப்பு", "படுகோணம்", "படுகதிர்", "reflection"),
+        keywords=("எதிரொளிப்பு", "படுகோணம்", "படுகதிர்", "விதிகள்", "reflection", "oli"),
         question_freqs=(293.66, 329.63, 392.00, 349.23),
         answer_freqs=(261.63, 293.66, 329.63, 349.23, 392.00, 329.63),
     ),
@@ -47,9 +47,9 @@ SAMPLES: tuple[SampleSpec, ...] = (
         title_ta="ஓம் விதி",
         question_ta="ஓம் விதி என்றால் என்ன?",
         answer_ta=(
-            "மாறாத வெப்பநிலையில், ஒரு கடத்தியின் வழியே பாயும் மின்னோட்டம் "
-            "அதன் இரு முனைகளுக்கு இடையே உள்ள மின்னழுத்த வேறுபாட்டிற்கு நேர்விகிதத்தில் இருக்கும். "
-            "இதன் சமன்பாடு V சமம் I பெருக்கல் R ஆகும்."
+            "Ohm's law simple-aa sollanumna, constant temperature-la oru conductor vazhiya "
+            "pogira current (I) voltage difference (V)-ku directly proportional-aa irukkum. "
+            "Idhoda equation V = I × R."
         ),
         keywords=("ஓம்", "மின்னோட்டம்", "மின்னழுத்த", "மின்தடை", "ohm"),
         question_freqs=(349.23, 392.00, 440.00, 392.00),
@@ -60,9 +60,9 @@ SAMPLES: tuple[SampleSpec, ...] = (
         title_ta="ஒளிச்சேர்க்கை",
         question_ta="ஒளிச்சேர்க்கை என்றால் என்ன?",
         answer_ta=(
-            "பசுந்தாவரங்கள் சூரிய ஒளி மற்றும் பச்சையத்தின் உதவியால் "
-            "கார்பன் டை ஆக்சைடு மற்றும் நீரைப் பயன்படுத்தி குளுக்கோஸ் உணவு தயாரிக்கும் நிகழ்வு ஒளிச்சேர்க்கை ஆகும். "
-            "இதில் ஆக்சிஜன் வெளியிடப்படுகிறது."
+            "Green plants sunlight and chlorophyll help-oda carbon dioxide and water use panni "
+            "glucose food prepare panradhu dhaan photosynthesis. Indha process-la oxygen "
+            "release aagum."
         ),
         keywords=("ஒளிச்சேர்க்கை", "பச்சையம்", "குளுக்கோஸ்", "சூரிய", "photosynthesis"),
         question_freqs=(261.63, 329.63, 392.00, 523.25),
@@ -71,8 +71,8 @@ SAMPLES: tuple[SampleSpec, ...] = (
 )
 
 GENERIC_FALLBACK_TEXT = (
-    "உங்கள் பாடக்குறிப்புகளின் அடிப்படையில் பதில் தயாரிக்கப்பட்டது. "
-    "திரையில் உள்ள விளக்கத்தைப் பார்க்கவும்."
+    "Document-la irukkara section base panni answer ready aayirukku. "
+    "Screen-la highlighted excerpts paaru."
 )
 
 

@@ -73,7 +73,7 @@ def test_fallback_reflection_short_question_does_not_truncate(tmp_path: Path, mo
         )
         assert resp.status_code == 200
         ans = resp.json()["answer"]
-        assert "சமமாக இருக்கும்" in ans
+        assert "equal-aa irukkum" in ans or "சமமாக இருக்கும்" in ans
         assert not ans.rstrip().endswith("2.")
 
 

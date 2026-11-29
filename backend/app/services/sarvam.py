@@ -327,7 +327,7 @@ class FallbackRepository:
                 chosen.append(sent)
                 total_chars += len(sent) + 1
             summary = " ".join(chosen).strip() or excerpts[0][:380].strip()
-            answer = f"உங்கள் ஆவணத்தின்படி: {summary}"
+            answer = f"Document-la irukkara point: {summary}"
             wav = (
                 self._generic_wav.read_bytes()
                 if self._generic_wav and self._generic_wav.exists()
