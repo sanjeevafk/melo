@@ -97,26 +97,123 @@ function updateVoiceUI() {
 function updateGateUI() {
   const pill = el("gate-pill");
   const resetBtn = el("gate-reset-btn");
-  const total = state.manifest?.chunks?.length || 0;
-  if (state.cursorChunkIndex === null || total === 0) {
+  const controls = el("gate-controls");
+  const slider = el("gate-slider");
+  const sliderLabel = el("gate-slider-label");
+  const chapterSelect = el("gate-chapter-select");
+  const chunks = state.manifest?.chunks || [];
+  const total = chunks.length;
+
+  controls.hidden = total <= 1;
+  if (total === 0) {
     pill.className = "pill pill-safe";
     pill.textContent = "Context Gate: Full Doc";
     resetBtn.hidden = true;
     return;
   }
-  const unlocked = state.manifest.chunks.filter(
-    (c) => (c.chunk_index ?? 0) <= state.cursorChunkIndex,
-  ).length;
+
+  const unlocked =
+    state.cursorChunkIndex === null
+      ? total
+      : chunks.filter((c) => (c.chunk_index ?? 0) <= state.cursorChunkIndex).length;
   const blocked = Math.max(0, total - unlocked);
+
+  slider.min = "1";
+  slider.max = String(total);
+  slider.value = String(Math.max(1, unlocked));
+  sliderLabel.textContent = `${unlocked} / ${total}`;
+
+  if (state.cursorChunkIndex === null) {
+    pill.className = "pill pill-safe";
+    pill.textContent = "Context Gate: Full Doc";
+    resetBtn.hidden = true;
+    chapterSelect.value = "";
+    return;
+  }
+
   pill.className = "pill pill-warn";
   pill.textContent = `Temporal Gate: Sections 1–${unlocked} (${blocked} locked)`;
   resetBtn.hidden = false;
+
+  if (!chapterSelect.hidden) {
+    const matchOpt = Array.from(chapterSelect.options).find(
+      (opt) => opt.value !== "" && Number(opt.value) === state.cursorChunkIndex,
+    );
+    chapterSelect.value = matchOpt ? matchOpt.value : "";
+  }
+}
+
+function renderChapterGateOptions() {
+  const chapterSelect = el("gate-chapter-select");
+  chapterSelect.replaceChildren();
+  const chapters = state.manifest?.chapters || [];
+  const chunks = state.manifest?.chunks || [];
+  if (chapters.length <= 1 || chunks.length <= 1) {
+    chapterSelect.hidden = true;
+    return;
+  }
+
+  const lastChunkByChapter = new Map();
+  chunks.forEach((chunk, index) => {
+    if (chunk.chapter != null) {
+      lastChunkByChapter.set(chunk.chapter, chunk.chunk_index ?? index);
+    }
+  });
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = `All ${chapters.length} sections (Full Doc)`;
+  chapterSelect.appendChild(allOpt);
+
+  for (const ch of chapters) {
+    const lastIdx = lastChunkByChapter.get(ch.id);
+    if (lastIdx == null) continue;
+    const opt = document.createElement("option");
+    opt.value = String(lastIdx);
+    opt.textContent = `Gate after: ${ch.title}`;
+    chapterSelect.appendChild(opt);
+  }
+  const sectionCount = chapterSelect.options.length - 1;
+  allOpt.textContent = `All ${sectionCount} sections (Full Doc)`;
+  chapterSelect.hidden = sectionCount <= 1;
+}
+
+function syncGateStylesInPlace(scrollToCursor = false) {
+  updateGateUI();
+  const list = el("notes-list");
+  const matched = new Set(state.highlightedChunkIds);
+  let cursorEl = null;
+
+  for (const article of list.children) {
+    const chunkIdx = Number(article.dataset.chunkIndex);
+    const chunkId = article.dataset.chunkId;
+    const isGated = state.cursorChunkIndex !== null && chunkIdx > state.cursorChunkIndex;
+    const isCursor = state.cursorChunkIndex !== null && chunkIdx === state.cursorChunkIndex;
+    const isMatch = !isGated && matched.has(chunkId);
+
+    article.classList.toggle("gated", isGated);
+    article.classList.toggle("cursor", isCursor);
+    article.classList.toggle("matched", isMatch);
+
+    const statusSpan = article.firstElementChild?.lastElementChild;
+    if (statusSpan) {
+      if (isGated) statusSpan.textContent = "🔒 Gated ahead";
+      else if (isMatch) statusSpan.textContent = isCursor ? "📍 Cursor · Grounded" : "✓ Grounded";
+      else if (isCursor) statusSpan.textContent = "📍 Context Gate Cursor";
+      else statusSpan.textContent = "Set gate here";
+    }
+    if (isCursor) cursorEl = article;
+  }
+  if (scrollToCursor && cursorEl) {
+    cursorEl.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function renderNotes() {
   const list = el("notes-list");
   const badge = el("match-badge");
   list.replaceChildren();
+  renderChapterGateOptions();
   updateGateUI();
 
   if (!state.manifest) {
@@ -145,6 +242,8 @@ function renderNotes() {
     const isMatch = !isGated && matched.has(chunk.id);
 
     const article = document.createElement("article");
+    article.dataset.chunkIndex = String(chunkIdx);
+    article.dataset.chunkId = chunk.id;
     article.className = [
       "note-chunk",
       isGated ? "gated" : "",
@@ -163,8 +262,8 @@ function renderNotes() {
     );
 
     const setCursorHere = () => {
-      state.cursorChunkIndex = isCursor ? null : chunkIdx;
-      renderNotes();
+      state.cursorChunkIndex = state.cursorChunkIndex === chunkIdx ? null : chunkIdx;
+      syncGateStylesInPlace(false);
     };
     article.addEventListener("click", setCursorHere);
     article.addEventListener("keydown", (ev) => {
@@ -543,7 +642,21 @@ function bindEvents() {
 
   el("gate-reset-btn").addEventListener("click", () => {
     state.cursorChunkIndex = null;
-    renderNotes();
+    syncGateStylesInPlace(false);
+  });
+
+  el("gate-chapter-select").addEventListener("change", (ev) => {
+    const raw = ev.target.value;
+    state.cursorChunkIndex = raw === "" ? null : Number(raw);
+    syncGateStylesInPlace(true);
+  });
+
+  el("gate-slider").addEventListener("input", (ev) => {
+    const chunks = state.manifest?.chunks || [];
+    if (chunks.length === 0) return;
+    const pos = Math.max(1, Math.min(chunks.length, Number(ev.target.value) || chunks.length));
+    state.cursorChunkIndex = pos >= chunks.length ? null : (chunks[pos - 1].chunk_index ?? pos - 1);
+    syncGateStylesInPlace(true);
   });
 
   const micBtn = el("mic-btn");

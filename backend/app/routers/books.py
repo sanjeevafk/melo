@@ -59,7 +59,7 @@ def build_manifest(
         title=book.title,
         author=book.author,
         provenance=_provenance(book),
-        chapters=[ChapterMeta(id=row.id, title=row.title) for row in chapter_rows],
+        chapters=[ChapterMeta(id=row.idx, title=row.title) for row in chapter_rows],
         chunks=[
             ChunkMeta(
                 id=row["id"],

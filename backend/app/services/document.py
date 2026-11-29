@@ -152,6 +152,17 @@ def parse_epub(path: Path, fallback_title: str | None = None) -> ParsedDocument:
 
 
 _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+_PLAIN_HEADING_RE = re.compile(
+    r"^[ \t]*("
+    r"(?i:chapter[ \t]+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty))"
+    r"(?:[ \t]*[:.\-—–][ \t]*[^\n.?!;]{1,80})?"
+    r"|Abstract|Introduction|Background|Related Work|Model Architecture|Why Self-Attention|"
+    r"Training|Experiments|Results|Conclusions?|References"
+    r"|(?:[1-9]|1\d)(?:\.\d+){0,2}[ \t]+[A-Z][A-Za-z0-9 ,:'\"/-]{2,65}"
+    r")[ \t]*$",
+    re.MULTILINE,
+)
 
 
 def _markdown_to_plain(markdown: str) -> str:
@@ -169,23 +180,38 @@ def _markdown_to_plain(markdown: str) -> str:
     return text.strip()
 
 
-def _split_markdown_chapters(markdown: str, fallback_title: str) -> list[ParsedChapter]:
-    matches = list(_MD_HEADING_RE.finditer(markdown))
-    if not matches:
-        text = _markdown_to_plain(markdown)
-        return [ParsedChapter(title=fallback_title, text=text)] if text else []
-
+def _split_from_matches(
+    markdown: str,
+    matches: list[re.Match[str]],
+    title_group: int,
+    fallback_title: str,
+) -> list[ParsedChapter]:
     chapters: list[ParsedChapter] = []
     preamble = _markdown_to_plain(markdown[: matches[0].start()])
     if len(preamble) > 20:
         chapters.append(ParsedChapter(title="Introduction", text=preamble))
     for index, match in enumerate(matches):
-        title = match.group(2).strip()
+        title = match.group(title_group).strip()
         end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
         body = _markdown_to_plain(markdown[match.end() : end])
         if body:
             chapters.append(ParsedChapter(title=title, text=body))
     return chapters or [ParsedChapter(title=fallback_title, text=_markdown_to_plain(markdown))]
+
+
+def _split_markdown_chapters(markdown: str, fallback_title: str) -> list[ParsedChapter]:
+    md_matches = list(_MD_HEADING_RE.finditer(markdown))
+    if md_matches:
+        return _split_from_matches(markdown, md_matches, 2, fallback_title)
+
+    plain_matches = list(_PLAIN_HEADING_RE.finditer(markdown))
+    if len(plain_matches) >= 2:
+        chapters = _split_from_matches(markdown, plain_matches, 1, fallback_title)
+        if sum(1 for ch in chapters if len(ch.text) >= 40) >= 2:
+            return chapters
+
+    text = _markdown_to_plain(markdown)
+    return [ParsedChapter(title=fallback_title, text=text)] if text else []
 
 
 def parse_txt(path: Path, fallback_title: str | None = None) -> ParsedDocument:

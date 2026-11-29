@@ -460,3 +460,122 @@ def test_tanglish_query_over_uploaded_html_and_csv(tmp_path: Path, monkeypatch) 
         assert ans.status_code == 200
         assert "Snell law" in ans.json()["answer"]
 
+
+def test_cross_lingual_tamil_tanglish_retrieval_and_live_expansion(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.app.services.retrieval import tokenize_query, transliterate_tamil_to_latin
+
+    # 1. Tanglish suffix stemming + Tamil script transliteration helpers
+    tokens = tokenize_query("transformerla attentionoda snapeai pathi sollu")
+    assert "transformer" in tokens
+    assert "attention" in tokens
+    assert "snape" in tokens
+    assert "hari" in tokenize_query("ஹாரி")
+
+    assert "attenshan" in transliterate_tamil_to_latin("அட்டென்ஷன்").casefold()
+
+    _setup_temp_env(tmp_path, monkeypatch)
+    build_all()
+
+    doc_file = tmp_path / "transformer_paper.txt"
+    doc_file.write_text(
+        "Abstract\nWe propose the Transformer, a network architecture based solely on "
+        "attention mechanisms, dispensing with recurrence and convolutions entirely.\n\n"
+        "1 Introduction\nRecurrent neural networks limit parallelization across training.\n\n"
+        "3.2 Attention\nScaled Dot-Product Attention computes weights from queries and keys.\n",
+        encoding="utf-8",
+    )
+    parsed = parse_document(doc_file)
+    assert len(parsed.chapters) == 3
+    assert parsed.chapters[0].title == "Abstract"
+    assert parsed.chapters[2].title == "3.2 Attention"
+
+    novel_file = tmp_path / "novel.txt"
+    novel_file.write_text(
+        "CHAPTER ONE: The Boy Who Lived\n" + ("Harry lived with the Dursleys on Privet Drive. " * 2)
+        + "\n\nCHAPTER TWO: Diagon Alley\n" + ("Hagrid took Harry to Ollivanders for a wand. " * 2),
+        encoding="utf-8",
+    )
+    novel = parse_document(novel_file)
+    assert [ch.title for ch in novel.chapters] == [
+        "CHAPTER ONE: The Boy Who Lived",
+        "CHAPTER TWO: Diagon Alley",
+    ]
+    from backend.app.routers.books import build_manifest
+
+    ingest_notes(book_id="novel-2", doc=novel, source_type="note_upload")
+    book_novel = db.get_book("novel-2")
+    assert book_novel is not None
+    manifest_novel = build_manifest(book_novel)
+    assert [ch.id for ch in manifest_novel.chapters] == [1, 2]
+    assert {c.chapter for c in manifest_novel.chunks} == {1, 2}
+
+    ingest_notes(book_id="paper-1", doc=parsed, source_type="note_upload")
+
+    # 2. Live Sarvam query keyword expansion turns pure Tamil script into English retrieval hits
+    import httpx
+
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    monkeypatch.setattr("backend.app.services.sarvam.settings.sarvam_base_url", "https://sarvam.local")
+
+    seen_urls: list[str] = []
+
+    def _mock_post(self, url: str, **kwargs):
+        seen_urls.append(url)
+        messages = kwargs["json"]["messages"]
+        system = messages[0]["content"]
+        if "Extract 6 to 10 concise English" in system:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "scaled dot-product attention, queries"}}]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Transformer-la scaled dot-product attention irukku."
+                        }
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr("backend.app.services.sarvam.SarvamStudyPipeline._post", _mock_post)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/query",
+            json={
+                "book_id": "paper-1",
+                "question": "அட்டென்ஷன் மெக்கானிசம் எப்படி வேலை செய்யுது?",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["context"]["retrieved"]
+        assert "Scaled Dot-Product Attention" in data["context"]["retrieved"][0]["text"]
+        assert "attention" in data["answer"].casefold()
+        assert len(seen_urls) == 2
+
+        # 3. Temporal Gate must STILL hold even when live expansion runs!
+        gated = client.post(
+            "/api/query",
+            json={
+                "book_id": "paper-1",
+                "question": "அட்டென்ஷன் மெக்கானிசம் எப்படி வேலை செய்யுது?",
+                "max_chunk_index": 1,
+            },
+        )
+        assert gated.status_code == 200
+        g_data = gated.json()
+        assert g_data["context"]["blocked_chunks"] >= 1
+        assert all(
+            "Scaled Dot-Product Attention" not in ex["text"]
+            for ex in g_data["context"]["retrieved"]
+        )
+

@@ -435,6 +435,39 @@ class SarvamStudyPipeline:
 
         return str(payload.get("transcript", "")).strip()
 
+    def expand_query_keywords(self, question: str, book_title: str) -> str:
+        """Translate Tamil/Tanglish questions into concise English search terms in Live mode."""
+        if self.is_fallback or not question.strip():
+            return ""
+        url = f"{settings.sarvam_base_url.rstrip('/')}/v1/chat/completions"
+        headers = {**self._headers(), "Content-Type": "application/json"}
+        payload = {
+            "model": settings.sarvam_llm_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Extract 6 to 10 concise English search keywords and short key phrases "
+                        f'for searching a document titled "{book_title}". Translate Tamil or '
+                        "Tanglish terms accurately into English search terms (keep proper nouns). "
+                        "Reply ONLY with comma-separated search keywords."
+                    ),
+                },
+                {"role": "user", "content": question},
+            ],
+            "temperature": 0.0,
+            "max_tokens": 50,
+            "stream": False,
+        }
+        try:
+            data = self._post(url, headers=headers, json=payload).json()
+            choices = data.get("choices") or []
+            content = choices[0].get("message", {}).get("content", "") if choices else ""
+            return str(content).strip()
+        except Exception as exc:
+            logger.warning("Query keyword expansion skipped: %s", exc)
+            return ""
+
     def answer_from_notes(
         self,
         question: str,

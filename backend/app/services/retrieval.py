@@ -4,6 +4,7 @@ import math
 import re
 import sqlite3
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -80,11 +81,147 @@ _TAMIL_STOPWORDS = frozenset(
 )
 
 
+_TANGLISH_SUFFIXES = (
+    "ukkaaga",
+    "ukkaga",
+    "pathina",
+    "aagudhu",
+    "irukku",
+    "kitta",
+    "kulla",
+    "kku",
+    "oda",
+    "nga",
+    "la",
+    "ku",
+    "ai",
+    "nu",
+    "na",
+)
+
+_TAMIL_VOWELS = {
+    "அ": "a",
+    "ஆ": "a",
+    "இ": "i",
+    "ஈ": "i",
+    "உ": "u",
+    "ஊ": "u",
+    "எ": "e",
+    "ஏ": "e",
+    "ஐ": "ai",
+    "ஒ": "o",
+    "ஓ": "o",
+    "ஔ": "au",
+}
+_TAMIL_MATRAS = {
+    "ா": "a",
+    "ி": "i",
+    "ீ": "i",
+    "ு": "u",
+    "ூ": "u",
+    "ெ": "e",
+    "ே": "e",
+    "ை": "ai",
+    "ொ": "o",
+    "ோ": "o",
+    "ௌ": "au",
+    "்": "",
+}
+_TAMIL_CONSONANTS = {
+    "க": "k",
+    "ங": "ng",
+    "ச": "ch",
+    "ஞ": "nj",
+    "ட": "t",
+    "ண": "n",
+    "த": "th",
+    "ந": "n",
+    "ன": "n",
+    "ப": "p",
+    "ம": "m",
+    "ய": "y",
+    "ர": "r",
+    "ற": "r",
+    "ல": "l",
+    "ள": "l",
+    "ழ": "zh",
+    "வ": "v",
+    "ஜ": "j",
+    "ஷ": "sh",
+    "ஸ": "s",
+    "ஹ": "h",
+}
+
+
+def has_tamil_script(text: str) -> bool:
+    """Return True if text contains Tamil Unicode script."""
+    return any("\u0B80" <= ch <= "\u0BFF" for ch in text)
+
+
+def transliterate_tamil_to_latin(text: str) -> str:
+    """Convert Tamil Unicode words to phonetic Latin approximation for cross-script matching."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "ஃ" and i + 1 < n and text[i + 1] == "ப":
+            base = "f"
+            i += 1
+        elif ch in _TAMIL_CONSONANTS:
+            base = _TAMIL_CONSONANTS[ch]
+        elif ch in _TAMIL_VOWELS:
+            out.append(_TAMIL_VOWELS[ch])
+            i += 1
+            continue
+        elif ch == "ஃ":
+            out.append("h")
+            i += 1
+            continue
+        else:
+            out.append(ch)
+            i += 1
+            continue
+
+        nxt = text[i + 1] if i + 1 < n else ""
+        if nxt in _TAMIL_MATRAS:
+            out.append(base + _TAMIL_MATRAS[nxt])
+            i += 2
+        else:
+            out.append(base + "a")
+            i += 1
+    return "".join(out)
+
+
+def _tanglish_stem(token: str) -> str | None:
+    if not token.isascii() or len(token) < 5:
+        return None
+    for suffix in _TANGLISH_SUFFIXES:
+        if token.endswith(suffix):
+            stem = token[: -len(suffix)]
+            if len(stem) >= 3 and stem not in _TAMIL_STOPWORDS:
+                return stem
+    return None
+
+
 def tokenize_unicode(text: str) -> list[str]:
     """Tokenize Tamil and Latin text without splitting combining vowel signs."""
     tokens = [tok.casefold() for tok in _TOKEN_RE.findall(text)]
     filtered = [tok for tok in tokens if len(tok) > 1 and tok not in _TAMIL_STOPWORDS]
     return filtered or [tok for tok in tokens if len(tok) > 1]
+
+
+def tokenize_query(text: str) -> list[str]:
+    """Tokenize a query with Tanglish suffix stemming and Tamil phonetic fallback."""
+    tokens = tokenize_unicode(text)
+    expanded: list[str] = list(tokens)
+    if has_tamil_script(text):
+        expanded.extend(tokenize_unicode(transliterate_tamil_to_latin(text)))
+    for tok in list(expanded):
+        stem = _tanglish_stem(tok)
+        if stem:
+            expanded.append(stem)
+    return list(dict.fromkeys(expanded))
 
 
 def char_ngrams(text: str, n: int = 3) -> Counter[str]:
@@ -209,9 +346,14 @@ def retrieve_note_excerpts(
     text_by_id = dict(zip(chunk_ids, texts, strict=True))
     doc_tokens = [tokenize_unicode(text) for text in texts]
 
-    query_tokens = tokenize_unicode(question)
+    query_tokens = tokenize_query(question)
+    ngram_query = (
+        f"{question} {transliterate_tamil_to_latin(question)}"
+        if has_tamil_script(question)
+        else question
+    )
     bm25 = _bm25_scores(chunk_ids, doc_tokens, query_tokens)
-    ngram = _ngram_cosine_scores(chunk_ids, texts, question)
+    ngram = _ngram_cosine_scores(chunk_ids, texts, ngram_query)
     fts = _fts_scores(
         book_id,
         query_tokens,
@@ -261,6 +403,7 @@ def build_context(
     question: str = "",
     max_chunk_index: int | None = None,
     recent_turns: list[tuple[str, str]] | None = None,
+    search_query: str | None = None,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> ContextResult:
@@ -279,7 +422,7 @@ def build_context(
     retrieved = retrieve_note_excerpts(
         book_id=book.id,
         rows=rows,
-        question=question,
+        question=(search_query or "").strip() or question,
         max_chunk_index=max_chunk_index,
         k=FINAL_K,
         db_path=db_path,
@@ -303,3 +446,39 @@ def build_context(
         prompt=prompt,
         retrieved_chunks=retrieved,
     )
+
+
+def resolve_context_with_expansion(
+    *,
+    book: db.BookRecord,
+    question: str,
+    max_chunk_index: int | None = None,
+    recent_turns: list[tuple[str, str]] | None = None,
+    expand_fn: Callable[[str, str], str] | None = None,
+    db_path: Path | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> ContextResult:
+    """Build context and expand Tamil/Tanglish queries to English keywords if needed."""
+    result = build_context(
+        book=book,
+        question=question,
+        max_chunk_index=max_chunk_index,
+        recent_turns=recent_turns,
+        db_path=db_path,
+        connection=connection,
+    )
+    if expand_fn is not None and (
+        has_tamil_script(question) or len(result.retrieved_chunks) < 2
+    ):
+        expanded = expand_fn(question, book.title).strip()
+        if expanded:
+            result = build_context(
+                book=book,
+                question=question,
+                search_query=f"{question} {expanded}",
+                max_chunk_index=max_chunk_index,
+                recent_turns=recent_turns,
+                db_path=db_path,
+                connection=connection,
+            )
+    return result

@@ -23,7 +23,7 @@ from backend.app.services.audio import (
     detect_voice_suffix,
     validate_wav_duration,
 )
-from backend.app.services.retrieval import build_context
+from backend.app.services.retrieval import resolve_context_with_expansion
 from backend.app.services.sarvam import SarvamServiceError, get_pipeline
 
 router = APIRouter(prefix="/api", tags=["voice"])
@@ -104,11 +104,12 @@ def _voice_events(
         yield _event({"type": "transcript", "text": transcript})
 
         retrieval_started = time.perf_counter()
-        context = build_context(
+        context = resolve_context_with_expansion(
             book=book,
             question=transcript,
             max_chunk_index=max_chunk_index,
             recent_turns=[(turn.question, turn.answer) for turn in history],
+            expand_fn=None if pipeline.is_fallback else pipeline.expand_query_keywords,
         )
         retrieval_ms = int((time.perf_counter() - retrieval_started) * 1000)
         preview = context.preview.model_dump(mode="json")
