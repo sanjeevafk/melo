@@ -9,7 +9,9 @@ import math
 import os
 import struct
 import subprocess
+import sys
 import tempfile
+import threading
 import wave
 from dataclasses import dataclass
 from functools import lru_cache
@@ -41,9 +43,23 @@ class SampleQuestion:
     answer_wav: Path
 
 
+def _is_16k_mono_pcm_wav(audio_path: Path) -> bool:
+    if audio_path.suffix.lower() != ".wav":
+        return False
+    try:
+        with wave.open(str(audio_path), "rb") as wf:
+            return (
+                wf.getframerate() == 16_000
+                and wf.getnchannels() == 1
+                and wf.getsampwidth() == 2
+            )
+    except (wave.Error, EOFError, OSError):
+        return False
+
+
 def _normalize_to_wav(audio_path: Path) -> tuple[bytes, bool]:
     """Return 16 kHz mono PCM WAV bytes, converting via ffmpeg if needed."""
-    if audio_path.suffix.lower() == ".wav":
+    if _is_16k_mono_pcm_wav(audio_path):
         return audio_path.read_bytes(), False
 
     fd, tmp_name = tempfile.mkstemp(prefix="melo-stt-", suffix=".wav")
@@ -106,6 +122,115 @@ def synthesize_fallback_wav(text: str, sample_rate: int = 24_000) -> bytes:
     return buffer.getvalue()
 
 
+_OFFLINE_LOCK = threading.Lock()
+_OFFLINE_STT: tuple[Path, Any] | None = None
+_OFFLINE_TTS: tuple[Path, Any] | None = None
+
+
+def _load_offline_stt() -> Any | None:
+    global _OFFLINE_STT
+    stt_dir = settings.offline_stt_dir
+    weights = stt_dir / "shruti-tamil.cact"
+    if not weights.is_file():
+        return None
+    with _OFFLINE_LOCK:
+        if _OFFLINE_STT is not None and _OFFLINE_STT[0] == weights:
+            return _OFFLINE_STT[1]
+        os.environ.setdefault("CACTUS_TELEMETRY", "0")
+        from cactus import Whistle
+
+        model = Whistle(str(weights))
+        _OFFLINE_STT = (weights, model)
+        logger.info("Loaded offline Shruti Tamil STT from %s", weights)
+        return model
+
+
+def _load_offline_tts() -> Any | None:
+    global _OFFLINE_TTS
+    tts_dir = settings.offline_tts_dir
+    if not (tts_dir / "onnx" / "vocoder.onnx").is_file():
+        return None
+    with _OFFLINE_LOCK:
+        if _OFFLINE_TTS is not None and _OFFLINE_TTS[0] == tts_dir:
+            return _OFFLINE_TTS[1]
+        tts_str = str(tts_dir)
+        if tts_str not in sys.path:
+            sys.path.insert(0, tts_str)
+        from indic_tiny_tts import TinyTTSOnnx
+
+        tts = TinyTTSOnnx.from_pretrained(tts_str, threads=4)
+        tts.set_frontend({"cleaner": "inference", "latin_reading": "translit"})
+        _OFFLINE_TTS = (tts_dir, tts)
+        logger.info("Loaded offline Indic Tiny Tamil ONNX TTS from %s", tts_dir)
+        return tts
+
+
+def warmup_offline_models() -> None:
+    """Eagerly load pre-baked offline STT/TTS models when available."""
+    try:
+        _load_offline_stt()
+    except Exception:
+        logger.exception("Offline STT warmup failed")
+    try:
+        _load_offline_tts()
+    except Exception:
+        logger.exception("Offline TTS warmup failed")
+
+
+def _transcribe_offline(
+    audio_path: Path,
+    keywords: list[str] | None = None,
+) -> str | None:
+    stt = _load_offline_stt()
+    if stt is None:
+        return None
+
+    wav_bytes, converted = _normalize_to_wav(audio_path)
+    if converted:
+        fd, tmp_name = tempfile.mkstemp(prefix="melo-16k-", suffix=".wav")
+        os.close(fd)
+        wav_path = Path(tmp_name)
+        wav_path.write_bytes(wav_bytes)
+    else:
+        wav_path = audio_path
+
+    try:
+        with _OFFLINE_LOCK:
+            result = stt.transcribe(
+                str(wav_path),
+                language="ta",
+                keywords=keywords or None,
+            )
+        return str(result.get("text", "")).strip()
+    finally:
+        if converted:
+            wav_path.unlink(missing_ok=True)
+
+
+def _synthesize_offline(text: str) -> bytes | None:
+    tts = _load_offline_tts()
+    if tts is None:
+        return None
+
+    import numpy as np
+
+    with _OFFLINE_LOCK:
+        wav_f32 = tts.synthesize(text[:1200], voice="female")
+        sample_rate = int(getattr(tts, "sample_rate", 24_000))
+
+    if wav_f32 is None or len(wav_f32) == 0:
+        return None
+
+    pcm = (np.clip(wav_f32, -1.0, 1.0) * 32767.0).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
+
 class FallbackRepository:
     """Loads bundled Tamil Class 10 Science samples for offline/keyless mode."""
 
@@ -145,7 +270,7 @@ class FallbackRepository:
                 question_wav=q_wav,
                 question_sha256=str(raw["question_sha256"]),
                 answer_wav=a_wav,
-                )
+            )
             self._samples.append(item)
             self._by_sha[item.question_sha256] = item
             self._by_id[item.id] = item
@@ -157,10 +282,14 @@ class FallbackRepository:
     def get_sample(self, sample_id: str) -> SampleQuestion | None:
         return self._by_id.get(sample_id)
 
-    def match_audio(self, audio_bytes: bytes, filename: str = "") -> SampleQuestion | None:
+    def match_exact_sha256(self, audio_bytes: bytes) -> SampleQuestion | None:
         digest = hashlib.sha256(audio_bytes).hexdigest()
-        if digest in self._by_sha:
-            return self._by_sha[digest]
+        return self._by_sha.get(digest)
+
+    def match_audio(self, audio_bytes: bytes, filename: str = "") -> SampleQuestion | None:
+        exact = self.match_exact_sha256(audio_bytes)
+        if exact is not None:
+            return exact
         lower_name = filename.lower()
         for sample in self._samples:
             if sample.id in lower_name:
@@ -215,7 +344,7 @@ def get_fallback_repo() -> FallbackRepository:
 
 
 class SarvamStudyPipeline:
-    """Unified Sarvam STT + LLM + TTS client with offline fallback when SARVAM_API_KEY is unset."""
+    """Unified Sarvam STT + LLM + TTS client with offline ONNX/Cactus fallback."""
 
     def __init__(
         self,
@@ -253,20 +382,30 @@ class SarvamStudyPipeline:
         audio_path: Path,
         filename: str = "question.wav",
         sample_hint: str | None = None,
+        keywords: list[str] | None = None,
     ) -> str:
         if self.is_fallback:
             if sample_hint:
                 hinted = self.fallback_repo.get_sample(sample_hint)
                 if hinted is not None:
                     return hinted.question_ta
-            matched = self.fallback_repo.match_audio(audio_path.read_bytes(), filename=filename)
+
+            raw_bytes = audio_path.read_bytes()
+            exact = self.fallback_repo.match_exact_sha256(raw_bytes)
+            if exact is not None:
+                return exact.question_ta
+
+            transcript = _transcribe_offline(audio_path, keywords=keywords)
+            if transcript is not None:
+                return transcript
+
+            matched = self.fallback_repo.match_audio(raw_bytes, filename=filename)
             if matched is not None:
                 return matched.question_ta
             return "ஒளி எதிரொளிப்பு விதிகள் என்ன?"
 
         wav_bytes, converted = _normalize_to_wav(audio_path)
         if converted:
-            # Validate converted WAV duration without running a second ffprobe subprocess.
             fd, tmp_name = tempfile.mkstemp(prefix="melo-dur-", suffix=".wav")
             os.close(fd)
             tmp_wav = Path(tmp_name)
@@ -330,6 +469,9 @@ class SarvamStudyPipeline:
             return synthesize_fallback_wav("empty")
 
         if self.is_fallback:
+            offline_wav = _synthesize_offline(cleaned)
+            if offline_wav is not None:
+                return offline_wav
             _, wav = self.fallback_repo.match_question_or_excerpts(
                 question or cleaned, excerpts or []
             )

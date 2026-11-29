@@ -53,6 +53,16 @@ def _parse_history(raw: str | None) -> list[HistoryTurn]:
     return turns
 
 
+def _book_keywords(book: db.BookRecord) -> list[str]:
+    if not book.hotwords_json:
+        return []
+    try:
+        raw = json.loads(book.hotwords_json)
+        return [str(item) for item in raw if str(item).strip()] if isinstance(raw, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
 def _voice_events(
     book: db.BookRecord,
     audio_path: Path,
@@ -63,6 +73,7 @@ def _voice_events(
 ) -> Iterator[str]:
     started = time.perf_counter()
     pipeline = get_pipeline(http_client)
+    keywords = _book_keywords(book)
 
     try:
         yield _event({"type": "status", "stage": "transcribing"})
@@ -71,8 +82,9 @@ def _voice_events(
                 audio_path,
                 filename=filename,
                 sample_hint=sample_id,
+                keywords=keywords,
             )
-        except SarvamServiceError as exc:
+        except Exception as exc:
             yield _event({"type": "error", "code": "stt_failed", "message": str(exc)})
             yield _event({"type": "done"})
             return

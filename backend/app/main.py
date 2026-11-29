@@ -12,7 +12,7 @@ from backend.app.config import REPO_ROOT, settings
 from backend.app.db import book_count, init_db
 from backend.app.errors import ApiError
 from backend.app.routers import books, health, query, samples, tts, upload, voice
-from backend.app.services.sarvam import create_http_client
+from backend.app.services.sarvam import create_http_client, warmup_offline_models
 from scripts.ingest_assets import ingest_default_notes
 
 logging.basicConfig(
@@ -36,6 +36,9 @@ async def lifespan(application: FastAPI):
         )
     except Exception:
         logger.exception("SQLite initialization failed")
+
+    if settings.is_fallback:
+        warmup_offline_models()
 
     with create_http_client() as http_client:
         application.state.http_client = http_client

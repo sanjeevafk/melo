@@ -27,6 +27,8 @@ def _setup_temp_env(tmp_path: Path, monkeypatch) -> Path:
     get_fallback_repo.cache_clear()
     data_dir = tmp_path / "data"
     monkeypatch.setattr(settings, "data_dir", data_dir)
+    monkeypatch.setattr(settings, "offline_stt_dir", tmp_path / "missing-stt")
+    monkeypatch.setattr(settings, "offline_tts_dir", tmp_path / "missing-tts")
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
     settings.ensure_directories()
     db.init_db()
@@ -316,4 +318,40 @@ def test_legacy_db_migration_preserves_study_notes(tmp_path: Path, monkeypatch) 
     assert "words" not in tables
     assert "ingest_jobs" not in tables
     assert "default_mode" not in cols
+
+
+def test_offline_model_dispatch_and_wav_rate_check(tmp_path: Path, monkeypatch) -> None:
+    from backend.app.services import sarvam
+
+    _setup_temp_env(tmp_path, monkeypatch)
+    wav16 = tmp_path / "16k.wav"
+    wav16.write_bytes(synthesize_fallback_wav("q", sample_rate=16_000))
+    wav24 = tmp_path / "24k.wav"
+    wav24.write_bytes(synthesize_fallback_wav("q", sample_rate=24_000))
+
+    assert sarvam._is_16k_mono_pcm_wav(wav16) is True
+    assert sarvam._is_16k_mono_pcm_wav(wav24) is False
+
+    seen: dict[str, object] = {}
+
+    def _fake_stt(path: Path, keywords: list[str] | None = None) -> str:
+        seen["stt_path"] = path
+        seen["keywords"] = keywords
+        return "ஓம் விதி என்றால் என்ன?"
+
+    def _fake_tts(text: str) -> bytes:
+        seen["tts_text"] = text
+        return wav24.read_bytes()
+
+    monkeypatch.setattr(sarvam, "_transcribe_offline", _fake_stt)
+    monkeypatch.setattr(sarvam, "_synthesize_offline", _fake_tts)
+
+    pipeline = SarvamStudyPipeline()
+    transcript = pipeline.transcribe(wav24, filename="custom.wav", keywords=["ஓம் விதி"])
+    assert transcript == "ஓம் விதி என்றால் என்ன?"
+    assert seen["keywords"] == ["ஓம் விதி"]
+
+    spoken = pipeline.synthesize("V = I × R ஆகும்.")
+    assert spoken[:4] == b"RIFF"
+    assert seen["tts_text"] == "V = I × R ஆகும்."
 

@@ -82,6 +82,16 @@ class Settings:
     max_voice_duration_ms: int = field(
         default_factory=lambda: _env_int("MELO_MAX_VOICE_DURATION_MS", default=20_000)
     )
+    offline_stt_dir: Path = field(
+        default_factory=lambda: _env_path(
+            "MELO_OFFLINE_STT_DIR", default=Path("/opt/models/shruti-tamil")
+        )
+    )
+    offline_tts_dir: Path = field(
+        default_factory=lambda: _env_path(
+            "MELO_OFFLINE_TTS_DIR", default=Path("/opt/models/indic-tiny-tts-tamil")
+        )
+    )
     cors_origins: list[str] = field(
         default_factory=lambda: [
             "http://localhost:5173",

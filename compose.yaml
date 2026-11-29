@@ -18,6 +18,7 @@ services:
       SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v3}
       SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
       SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-ritu}
+      CACTUS_TELEMETRY: "0"
     healthcheck:
       test:
         - CMD

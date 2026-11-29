@@ -151,6 +151,53 @@ def main() -> int:
             print(f"Retrieved chunks: {len(retrieved)}")
             print(f"Answer: {answer}")
             print(f"Spoken WAV: {len(wav_bytes)} bytes, {rate} Hz, {duration_s:.2f}s")
+
+            # Verify pre-baked offline ONNX TTS -> Shruti STT -> RAG -> ONNX TTS end-to-end
+            tts_resp = client.post(
+                f"{base_url}/api/tts",
+                json={"text": "ஓம் விதி என்றால் என்ன?"},
+            )
+            assert tts_resp.status_code == 200, tts_resp.text
+            tts_wav = tts_resp.content
+            assert tts_wav[:4] == b"RIFF" and tts_wav[8:12] == b"WAVE"
+            with wave.open(io.BytesIO(tts_wav), "rb") as tts_in:
+                tts_rate = tts_in.getframerate()
+                tts_dur = tts_in.getnframes() / max(1, tts_rate)
+                assert tts_dur >= 0.8, f"Offline TTS clip too short: {tts_dur}s"
+
+            offline_voice_resp = client.post(
+                f"{base_url}/api/voice-query",
+                data={"book_id": book_id},
+                files={"audio": ("mic_offline.wav", tts_wav, "audio/wav")},
+            )
+            assert offline_voice_resp.status_code == 200, offline_voice_resp.text
+            off_events = [
+                json.loads(line)
+                for line in offline_voice_resp.text.splitlines()
+                if line.strip()
+            ]
+            off_by_type = {ev["type"]: ev for ev in off_events}
+            for required in ("transcript", "context", "answer", "audio", "done"):
+                assert required in off_by_type, (
+                    f"Missing offline event {required} in {list(off_by_type)}"
+                )
+
+            off_transcript = off_by_type["transcript"]["text"]
+            off_retrieved = off_by_type["context"]["retrieved"]
+            off_wav = base64.b64decode(off_by_type["audio"]["wav_b64"])
+            assert "விதி" in off_transcript or "ஓம்" in off_transcript, (
+                f"Expected offline STT to recognize Tamil question, got: {off_transcript!r}"
+            )
+            assert len(off_retrieved) >= 1, "Expected offline STT query to match note chunks"
+            with wave.open(io.BytesIO(off_wav), "rb") as off_in:
+                off_rate = off_in.getframerate()
+                off_dur = off_in.getnframes() / max(1, off_rate)
+                assert off_in.getnframes() > 0 and off_dur >= 0.8
+
+            print(
+                f"Offline model E2E OK: tts_in=({tts_rate} Hz, {tts_dur:.2f}s) -> "
+                f"stt={off_transcript!r} -> out=({len(off_wav)} B, {off_rate} Hz, {off_dur:.2f}s)"
+            )
             print("SMOKE TEST PASSED")
         return 0
     finally:
