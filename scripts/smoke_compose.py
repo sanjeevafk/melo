@@ -94,7 +94,9 @@ def main() -> int:
             assert health["language"] == "ta-IN"
 
             spa = client.get(f"{base_url}/")
-            assert spa.status_code == 200 and ("MELO" in spa.text or '<div id="root">' in spa.text)
+            assert spa.status_code == 200 and (
+                "melo" in spa.text.casefold() or '<div id="root">' in spa.text
+            )
 
             # Upload a Tamil Class 10 Science note to verify student-uploaded-notes flow
             note_bytes = (

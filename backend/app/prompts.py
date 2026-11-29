@@ -27,7 +27,8 @@ TAMIL_TUTOR_SYSTEM_PROMPT = (
     "Romanized Tanglish using Latin letters A-Z (ZERO Tamil script characters!) in 2 to 4 short "
     "spoken sentences.\n"
     "3. If the answer is missing from <uploaded_notes>:\n"
-    '   - When blocked_ahead="0": reply "Idha pathi uploaded document-la detail illa."\n'
+    '   - When blocked_ahead="0": NEVER claim sections are locked; reply "Idha pathi uploaded '
+    'document-la detail illa."\n'
     '   - When blocked_ahead > 0: reply "Nee set panna Context Gate section-ku munnadi idha '
     'pathi edhum illa; future sections lock aayirukku."\n'
     "4. Do NOT use Markdown symbols (*, #, -) or bullet lists — keep it smooth for speech.\n"
@@ -75,6 +76,9 @@ def render_study_payload(
 
     turn_lines = []
     for past_question, past_answer in (recent_turns or [])[-2:]:
+        # Drop prior gate/missing-info refusals so unlocking sections works cleanly.
+        if "lock aayirukku" in past_answer or "detail illa" in past_answer:
+            continue
         turn_lines.append(
             "  <turn>"
             f"<question>{escape_xml(past_question)}</question>"

@@ -579,3 +579,23 @@ def test_cross_lingual_tamil_tanglish_retrieval_and_live_expansion(
             for ex in g_data["context"]["retrieved"]
         )
 
+        # 4. Prior gated refusal in history must be omitted once sections are unlocked
+        unlocked = client.post(
+            "/api/query",
+            json={
+                "book_id": "paper-1",
+                "question": "அட்டென்ஷன் மெக்கானிசம் எப்படி வேலை செய்யுது?",
+                "history": [
+                    {
+                        "question": "அட்டென்ஷன் மெக்கானிசம் எப்படி வேலை செய்யுது?",
+                        "answer": (
+                            "Nee set panna Context Gate section-ku munnadi edhum illa; "
+                            "future sections lock aayirukku."
+                        ),
+                    }
+                ],
+            },
+        )
+        assert unlocked.status_code == 200
+        assert unlocked.json()["context"]["blocked_chunks"] == 0
+

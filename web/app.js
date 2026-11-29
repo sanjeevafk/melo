@@ -28,14 +28,14 @@ const player = new VoicePlayer();
 const el = (id) => document.getElementById(id);
 
 const STATUS_TEXT = {
-  idle: "Hold Space or mic to ask in Tamil / Tanglish",
+  idle: "Hold Space or press mic to speak",
   loading_sample: "Loading sample clip…",
-  listening: "Listening… release when done",
+  listening: "Listening — release when done",
   transcribing: "Transcribing speech…",
   thinking: "Searching document…",
   speaking: "Speaking reply…",
   done: "Answer ready",
-  error: "Something went wrong",
+  error: "Request failed",
 };
 
 function recentHistory() {
@@ -58,22 +58,23 @@ function setAlert(id, message) {
 
 function updateStatusPill(errorMsg = "") {
   const pill = el("status-pill");
+  const label = el("status-pill-text");
   if (errorMsg) {
     pill.className = "pill pill-danger";
-    pill.textContent = "Backend offline";
+    label.textContent = "Backend offline";
     return;
   }
   if (!state.health) {
     pill.className = "pill pill-warn";
-    pill.textContent = "Connecting…";
+    label.textContent = "Connecting…";
     return;
   }
   const live = state.health.mode === "live";
   pill.className = `pill ${live ? "pill-safe" : "pill-warn"}`;
-  pill.textContent = live ? "Sarvam AI Live" : "Offline Local AI";
+  label.textContent = live ? "Sarvam AI Live" : "Offline Local AI";
   el("voice-provider-label").textContent = live
-    ? "Sarvam STT · LLM · TTS (Tamil & Tanglish)"
-    : "Offline Shruti STT + Tiny ONNX TTS (Zero-Key)";
+    ? "Sarvam STT · LLM · TTS"
+    : "Offline Shruti STT · Tiny ONNX TTS";
 }
 
 function updateVoiceUI() {
@@ -84,7 +85,9 @@ function updateVoiceUI() {
 
   micBtn.dataset.phase =
     phase === "listening" ? "listening" : phase === "speaking" ? "speaking" : "idle";
-  el("mic-icon").textContent = phase === "listening" ? "⏹" : phase === "speaking" ? "🔊" : "🎤";
+  el("mic-icon-mic").hidden = phase === "listening" || phase === "speaking";
+  el("mic-icon-stop").hidden = phase !== "listening";
+  el("mic-icon-speaker").hidden = phase !== "speaking";
   el("voice-heading").textContent = STATUS_TEXT[phase] || STATUS_TEXT.idle;
 
   el("voice-cancel-btn").hidden = !CANCELLABLE_PHASES.has(phase);
@@ -125,7 +128,7 @@ function updateGateUI() {
 
   if (state.cursorChunkIndex === null) {
     pill.className = "pill pill-safe";
-    pill.textContent = "Context Gate: Full Doc";
+    pill.textContent = "Context gate: Full document";
     resetBtn.hidden = true;
     chapterSelect.value = "";
     return;
@@ -178,6 +181,13 @@ function renderChapterGateOptions() {
   chapterSelect.hidden = sectionCount <= 1;
 }
 
+function chunkStatusLabel(isGated, isMatch, isCursor) {
+  if (isGated) return "Locked ahead";
+  if (isMatch) return isCursor ? "Cursor · Grounded" : "Grounded";
+  if (isCursor) return "Gate cursor";
+  return "Set gate";
+}
+
 function syncGateStylesInPlace(scrollToCursor = false) {
   updateGateUI();
   const list = el("notes-list");
@@ -197,10 +207,7 @@ function syncGateStylesInPlace(scrollToCursor = false) {
 
     const statusSpan = article.firstElementChild?.lastElementChild;
     if (statusSpan) {
-      if (isGated) statusSpan.textContent = "🔒 Gated ahead";
-      else if (isMatch) statusSpan.textContent = isCursor ? "📍 Cursor · Grounded" : "✓ Grounded";
-      else if (isCursor) statusSpan.textContent = "📍 Context Gate Cursor";
-      else statusSpan.textContent = "Set gate here";
+      statusSpan.textContent = chunkStatusLabel(isGated, isMatch, isCursor);
     }
     if (isCursor) cursorEl = article;
   }
@@ -218,13 +225,13 @@ function renderNotes() {
 
   if (!state.manifest) {
     el("notes-heading").textContent = "Loading document…";
-    el("notes-meta").textContent = "Active Document";
+    el("notes-meta").textContent = "Active document";
     badge.hidden = true;
     return;
   }
 
   el("notes-heading").textContent = state.manifest.title;
-  el("notes-meta").textContent = `Active Document · ${state.manifest.chunks.length} sections`;
+  el("notes-meta").textContent = `Active document · ${state.manifest.chunks.length} sections`;
 
   const matched = new Set(state.highlightedChunkIds);
   if (matched.size > 0) {
@@ -257,8 +264,8 @@ function renderNotes() {
     article.setAttribute(
       "aria-label",
       isCursor
-        ? `Section ${index + 1}: active Context Gate cursor, click to unlock all`
-        : `Set Temporal Context Gate at section ${index + 1}`,
+        ? `Section ${index + 1}: active context gate cursor, click to unlock all`
+        : `Set temporal context gate at section ${index + 1}`,
     );
 
     const setCursorHere = () => {
@@ -277,19 +284,12 @@ function renderNotes() {
     head.className = "note-chunk-head";
     const titleSpan = document.createElement("span");
     const chTitle = chunk.chapter ? chapters.get(chunk.chapter) : null;
-    titleSpan.textContent = `#${index + 1}${chTitle ? ` · ${chTitle}` : ""}`;
+    const numLabel = String(index + 1).padStart(2, "0");
+    titleSpan.textContent = `${numLabel}${chTitle ? ` · ${chTitle}` : ""}`;
     head.appendChild(titleSpan);
 
     const statusSpan = document.createElement("span");
-    if (isGated) {
-      statusSpan.textContent = "🔒 Gated ahead";
-    } else if (isMatch) {
-      statusSpan.textContent = isCursor ? "📍 Cursor · Grounded" : "✓ Grounded";
-    } else if (isCursor) {
-      statusSpan.textContent = "📍 Context Gate Cursor";
-    } else {
-      statusSpan.textContent = "Set gate here";
-    }
+    statusSpan.textContent = chunkStatusLabel(isGated, isMatch, isCursor);
     head.appendChild(statusSpan);
 
     const body = document.createElement("p");
@@ -326,7 +326,8 @@ function renderSamples() {
   const box = el("samples-box");
   const list = el("samples-list");
   list.replaceChildren();
-  if (state.samples.length === 0) {
+  const isBundledScience = state.selectedBookId === "class10-science-ta";
+  if (!isBundledScience || state.samples.length === 0) {
     box.hidden = true;
     return;
   }
@@ -335,10 +336,28 @@ function renderSamples() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "sample-btn";
-    btn.textContent = `▶ ${sample.question_ta}`;
+    btn.textContent = sample.question_ta;
     btn.addEventListener("click", () => void runSample(sample));
     list.appendChild(btn);
   }
+}
+
+function renderGroundedSources(drawerId, labelId, listId, retrieved, blockedChunks = 0) {
+  const drawer = el(drawerId);
+  const label = el(labelId);
+  const container = el(listId);
+  container.replaceChildren();
+  const items = retrieved || [];
+  for (const ex of items) {
+    const p = document.createElement("p");
+    p.className = "excerpt-item";
+    p.textContent = ex.text;
+    container.appendChild(p);
+  }
+  const gatedNote = blockedChunks > 0 ? ` · ${blockedChunks} locked ahead` : "";
+  label.textContent = `Grounded excerpts (${items.length})${gatedNote}`;
+  drawer.open = false;
+  drawer.hidden = items.length === 0 && !blockedChunks;
 }
 
 function renderHistory() {
@@ -405,8 +424,11 @@ async function selectBook(bookId) {
   state.cursorChunkIndex = null;
   state.lore = [];
   state.highlightedChunkIds = [];
+  el("voice-result").hidden = true;
+  el("text-result").hidden = true;
   el("text-input").disabled = !state.selectedBookId;
   el("text-submit-btn").disabled = !state.selectedBookId;
+  renderSamples();
   renderNotes();
   renderHistory();
   updateVoiceUI();
@@ -489,19 +511,13 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
         } else if (ev.type === "context") {
           state.highlightedChunkIds = (ev.retrieved || []).map((ex) => ex.chunk_id);
           renderNotes();
-          const container = el("voice-excerpts");
-          container.replaceChildren();
-          for (const ex of ev.retrieved || []) {
-            const p = document.createElement("p");
-            p.className = "excerpt-item";
-            p.textContent = ex.text;
-            container.appendChild(p);
-          }
-          const gatedNote =
-            ev.blocked_chunks > 0 ? ` · ${ev.blocked_chunks} gated ahead` : "";
-          el("excerpts-label").textContent =
-            `Grounded Excerpts (${(ev.retrieved || []).length})${gatedNote}`;
-          el("excerpts-block").hidden = (ev.retrieved || []).length === 0 && !ev.blocked_chunks;
+          renderGroundedSources(
+            "excerpts-block",
+            "excerpts-label",
+            "voice-excerpts",
+            ev.retrieved,
+            ev.blocked_chunks,
+          );
         } else if (ev.type === "answer") {
           state.lastVoiceAnswer = ev.text;
           el("voice-answer").textContent = ev.text;
@@ -719,6 +735,13 @@ function bindEvents() {
       input.value = "";
       state.lastTextAnswer = res.answer;
       el("text-answer").textContent = res.answer;
+      renderGroundedSources(
+        "text-excerpts-block",
+        "text-excerpts-label",
+        "text-excerpts",
+        res.context.retrieved,
+        res.context.blocked_chunks,
+      );
       el("text-result").hidden = false;
       const t = el("text-timings");
       const gateSuffix =
@@ -776,7 +799,7 @@ function bindEvents() {
       setAlert("upload-error", err instanceof Error ? err.message : "Upload failed");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Upload & Index";
+      btn.textContent = "Upload & index";
     }
   });
 

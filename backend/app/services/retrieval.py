@@ -467,9 +467,7 @@ def resolve_context_with_expansion(
         db_path=db_path,
         connection=connection,
     )
-    if expand_fn is not None and (
-        has_tamil_script(question) or len(result.retrieved_chunks) < 2
-    ):
+    if expand_fn is not None:
         expanded = expand_fn(question, book.title).strip()
         if expanded:
             result = build_context(

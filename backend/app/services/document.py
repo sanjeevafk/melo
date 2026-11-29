@@ -264,10 +264,46 @@ def parse_with_markitdown(path: Path, fallback_title: str | None = None) -> Pars
     return ParsedDocument(title=title, author=None, chapters=chapters)
 
 
+def parse_pdf(path: Path, fallback_title: str | None = None) -> ParsedDocument:
+    """Extract PDF text with pypdfium2 (preserving word spacing), falling back to MarkItDown."""
+    pages_text: list[str] = []
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            for page in pdf:
+                tp = page.get_textpage()
+                txt = (tp.get_text_bounded() or "").replace("\r\n", "\n").strip()
+                if txt:
+                    pages_text.append(txt)
+        finally:
+            pdf.close()
+    except Exception as exc:
+        msg = str(exc)
+        if "password" in msg.lower() or "encrypt" in msg.lower():
+            raise ValueError(
+                "This PDF is password-protected. Remove the password and upload it again."
+            ) from exc
+        return parse_with_markitdown(path, fallback_title)
+
+    raw_text = "\n\n".join(pages_text).strip()
+    if not raw_text:
+        return parse_with_markitdown(path, fallback_title)
+
+    title = fallback_title or path.stem
+    chapters = _split_markdown_chapters(raw_text, title)
+    if not chapters:
+        return parse_with_markitdown(path, fallback_title)
+    return ParsedDocument(title=title, author=None, chapters=chapters)
+
+
 def parse_document(path: Path, fallback_title: str | None = None) -> ParsedDocument:
     suffix = path.suffix.lower()
     if suffix == ".epub":
         return parse_epub(path, fallback_title)
-    if suffix in {".pdf", ".docx", ".html", ".htm", ".csv"}:
+    if suffix == ".pdf":
+        return parse_pdf(path, fallback_title)
+    if suffix in {".docx", ".html", ".htm", ".csv"}:
         return parse_with_markitdown(path, fallback_title)
     return parse_txt(path, fallback_title)
