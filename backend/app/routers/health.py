@@ -19,7 +19,7 @@ def health() -> HealthResponse:
         ready=database_ready,
         mode="fallback" if fallback else "live",
         language=settings.sarvam_language,
-        subject="Class 10 Science",
+        subject="Personal Document Voice Agent (Tamil / Tanglish)",
         models={
             "stt": provider_state,
             "llm": provider_state,

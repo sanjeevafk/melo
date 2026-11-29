@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 
 from backend.app.config import settings
-from backend.app.prompts import split_sentences
+from backend.app.prompts import TAMIL_NO_ANSWER, TEMPORAL_GATED_ANSWER, split_sentences
 from backend.app.services.audio import validate_wav_duration
 
 logger = logging.getLogger(__name__)
@@ -300,6 +300,7 @@ class FallbackRepository:
         self,
         question: str,
         excerpts: list[str],
+        blocked_chunks: int = 0,
     ) -> tuple[str, bytes]:
         q_lower = question.casefold()
         for sample in self._samples:
@@ -318,8 +319,15 @@ class FallbackRepository:
 
         if excerpts:
             sentences = split_sentences(excerpts[0])
-            summary = " ".join(sentences[:3]).strip() or excerpts[0][:280].strip()
-            answer = f"உங்கள் பாடக்குறிப்புகளின்படி: {summary}"
+            chosen: list[str] = []
+            total_chars = 0
+            for sent in sentences[:4]:
+                if chosen and total_chars + len(sent) > 380:
+                    break
+                chosen.append(sent)
+                total_chars += len(sent) + 1
+            summary = " ".join(chosen).strip() or excerpts[0][:380].strip()
+            answer = f"உங்கள் ஆவணத்தின்படி: {summary}"
             wav = (
                 self._generic_wav.read_bytes()
                 if self._generic_wav and self._generic_wav.exists()
@@ -327,11 +335,8 @@ class FallbackRepository:
             )
             return answer, wav
 
-        no_match = (
-            "இந்தக் கேள்விக்கான தகவல் பதிவேற்றிய பாடக்குறிப்புகளில் கிடைக்கவில்லை. "
-            "தயவுசெய்து பாடத்திற்கு தொடர்புடைய கேள்வியைக் கேளுங்கள்."
-        )
-        return no_match, synthesize_fallback_wav(no_match)
+        msg = TEMPORAL_GATED_ANSWER if blocked_chunks > 0 else TAMIL_NO_ANSWER
+        return msg, synthesize_fallback_wav(msg)
 
 
 def create_http_client() -> httpx.Client:
@@ -435,10 +440,16 @@ class SarvamStudyPipeline:
         question: str,
         messages: list[dict[str, str]],
         excerpts: list[str],
+        blocked_chunks: int = 0,
     ) -> str:
         if self.is_fallback:
-            answer, _ = self.fallback_repo.match_question_or_excerpts(question, excerpts)
+            answer, _ = self.fallback_repo.match_question_or_excerpts(
+                question, excerpts, blocked_chunks=blocked_chunks
+            )
             return answer
+
+        if not excerpts and blocked_chunks > 0:
+            return TEMPORAL_GATED_ANSWER
 
         url = f"{settings.sarvam_base_url.rstrip('/')}/v1/chat/completions"
         headers = {**self._headers(), "Content-Type": "application/json"}

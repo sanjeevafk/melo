@@ -11,6 +11,7 @@ const state = {
   samples: [],
   selectedBookId: null,
   manifest: null,
+  cursorChunkIndex: null,
   highlightedChunkIds: [],
   lore: [],
   showTimings: false,
@@ -27,14 +28,14 @@ const player = new VoicePlayer();
 const el = (id) => document.getElementById(id);
 
 const STATUS_TEXT = {
-  idle: "மைக் பொத்தானை அழுத்தி தமிழில் கேளுங்கள்",
-  loading_sample: "மாதிரி ஒலி ஏற்றப்படுகிறது… (Loading sample)",
-  listening: "கேட்கிறேன்… பேச முடிந்ததும் விடுங்கள் (Listening)",
-  transcribing: "உரையாக்குகிறது… (Transcribing)",
-  thinking: "பாடக்குறிப்புகளில் தேடுகிறேன்… (Searching notes)",
-  speaking: "தமிழில் பதிலளிக்கிறேன்… (Speaking)",
-  done: "பதில் தயார் (Answer ready)",
-  error: "பிழை ஏற்பட்டது (Error)",
+  idle: "Hold Space or mic to ask in Tamil / Tanglish",
+  loading_sample: "Loading sample clip…",
+  listening: "Listening… release when done",
+  transcribing: "Transcribing speech…",
+  thinking: "Searching document…",
+  speaking: "Speaking reply…",
+  done: "Answer ready",
+  error: "Something went wrong",
 };
 
 function recentHistory() {
@@ -69,10 +70,10 @@ function updateStatusPill(errorMsg = "") {
   }
   const live = state.health.mode === "live";
   pill.className = `pill ${live ? "pill-safe" : "pill-warn"}`;
-  pill.textContent = live ? "Sarvam AI Live" : "Offline Fallback";
+  pill.textContent = live ? "Sarvam AI Live" : "Offline Local AI";
   el("voice-provider-label").textContent = live
-    ? "Sarvam STT + LLM + TTS (ta-IN)"
-    : "Offline Fallback Voice Mode";
+    ? "Sarvam STT · LLM · TTS (Tamil & Tanglish)"
+    : "Offline Shruti STT + Tiny ONNX TTS (Zero-Key)";
 }
 
 function updateVoiceUI() {
@@ -93,20 +94,40 @@ function updateVoiceUI() {
   }
 }
 
+function updateGateUI() {
+  const pill = el("gate-pill");
+  const resetBtn = el("gate-reset-btn");
+  const total = state.manifest?.chunks?.length || 0;
+  if (state.cursorChunkIndex === null || total === 0) {
+    pill.className = "pill pill-safe";
+    pill.textContent = "Context Gate: Full Doc";
+    resetBtn.hidden = true;
+    return;
+  }
+  const unlocked = state.manifest.chunks.filter(
+    (c) => (c.chunk_index ?? 0) <= state.cursorChunkIndex,
+  ).length;
+  const blocked = Math.max(0, total - unlocked);
+  pill.className = "pill pill-warn";
+  pill.textContent = `Temporal Gate: Sections 1–${unlocked} (${blocked} locked)`;
+  resetBtn.hidden = false;
+}
+
 function renderNotes() {
   const list = el("notes-list");
   const badge = el("match-badge");
   list.replaceChildren();
+  updateGateUI();
 
   if (!state.manifest) {
-    el("notes-heading").textContent = "Loading notes…";
-    el("notes-meta").textContent = "Uploaded Study Notes";
+    el("notes-heading").textContent = "Loading document…";
+    el("notes-meta").textContent = "Active Document";
     badge.hidden = true;
     return;
   }
 
   el("notes-heading").textContent = state.manifest.title;
-  el("notes-meta").textContent = `Uploaded Study Notes · ${state.manifest.chunks.length} sections`;
+  el("notes-meta").textContent = `Active Document · ${state.manifest.chunks.length} sections`;
 
   const matched = new Set(state.highlightedChunkIds);
   if (matched.size > 0) {
@@ -118,9 +139,40 @@ function renderNotes() {
 
   const chapters = new Map((state.manifest.chapters || []).map((c) => [c.id, c.title]));
   state.manifest.chunks.forEach((chunk, index) => {
+    const chunkIdx = chunk.chunk_index ?? index;
+    const isGated = state.cursorChunkIndex !== null && chunkIdx > state.cursorChunkIndex;
+    const isCursor = state.cursorChunkIndex !== null && chunkIdx === state.cursorChunkIndex;
+    const isMatch = !isGated && matched.has(chunk.id);
+
     const article = document.createElement("article");
-    const isMatch = matched.has(chunk.id);
-    article.className = isMatch ? "note-chunk matched" : "note-chunk";
+    article.className = [
+      "note-chunk",
+      isGated ? "gated" : "",
+      isCursor ? "cursor" : "",
+      isMatch ? "matched" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    article.tabIndex = 0;
+    article.setAttribute("role", "button");
+    article.setAttribute(
+      "aria-label",
+      isCursor
+        ? `Section ${index + 1}: active Context Gate cursor, click to unlock all`
+        : `Set Temporal Context Gate at section ${index + 1}`,
+    );
+
+    const setCursorHere = () => {
+      state.cursorChunkIndex = isCursor ? null : chunkIdx;
+      renderNotes();
+    };
+    article.addEventListener("click", setCursorHere);
+    article.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        setCursorHere();
+      }
+    });
 
     const head = document.createElement("div");
     head.className = "note-chunk-head";
@@ -129,11 +181,17 @@ function renderNotes() {
     titleSpan.textContent = `#${index + 1}${chTitle ? ` · ${chTitle}` : ""}`;
     head.appendChild(titleSpan);
 
-    if (isMatch) {
-      const matchSpan = document.createElement("span");
-      matchSpan.textContent = "Retrieved for answer";
-      head.appendChild(matchSpan);
+    const statusSpan = document.createElement("span");
+    if (isGated) {
+      statusSpan.textContent = "🔒 Gated ahead";
+    } else if (isMatch) {
+      statusSpan.textContent = isCursor ? "📍 Cursor · Grounded" : "✓ Grounded";
+    } else if (isCursor) {
+      statusSpan.textContent = "📍 Context Gate Cursor";
+    } else {
+      statusSpan.textContent = "Set gate here";
     }
+    head.appendChild(statusSpan);
 
     const body = document.createElement("p");
     body.className = "note-chunk-body";
@@ -150,7 +208,7 @@ function renderBookSelect() {
   if (state.books.length === 0) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "No notes available";
+    opt.textContent = "No documents available";
     select.appendChild(opt);
     select.disabled = true;
     return;
@@ -245,6 +303,7 @@ async function selectBook(bookId) {
 
   state.selectedBookId = bookId || null;
   state.manifest = null;
+  state.cursorChunkIndex = null;
   state.lore = [];
   state.highlightedChunkIds = [];
   el("text-input").disabled = !state.selectedBookId;
@@ -268,7 +327,7 @@ async function selectBook(bookId) {
     if (err instanceof DOMException && err.name === "AbortError") return;
     if (reqSeq !== state.bookReqSeq) return;
     state.manifest = null;
-    setAlert("global-error", err instanceof Error ? err.message : "Could not load notes");
+    setAlert("global-error", err instanceof Error ? err.message : "Could not load document");
   } finally {
     if (state.bookAbort === controller) state.bookAbort = null;
   }
@@ -306,6 +365,9 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
   const form = new FormData();
   form.append("audio", blob, filename);
   form.append("book_id", state.selectedBookId);
+  if (state.cursorChunkIndex !== null) {
+    form.append("max_chunk_index", String(state.cursorChunkIndex));
+  }
   if (sampleId) form.append("sample_id", sampleId);
   const history = recentHistory();
   if (history.length > 0) form.append("history", JSON.stringify(history));
@@ -336,8 +398,11 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
             p.textContent = ex.text;
             container.appendChild(p);
           }
-          el("excerpts-label").textContent = `Grounded Excerpts (${(ev.retrieved || []).length})`;
-          el("excerpts-block").hidden = (ev.retrieved || []).length === 0;
+          const gatedNote =
+            ev.blocked_chunks > 0 ? ` · ${ev.blocked_chunks} gated ahead` : "";
+          el("excerpts-label").textContent =
+            `Grounded Excerpts (${(ev.retrieved || []).length})${gatedNote}`;
+          el("excerpts-block").hidden = (ev.retrieved || []).length === 0 && !ev.blocked_chunks;
         } else if (ev.type === "answer") {
           state.lastVoiceAnswer = ev.text;
           el("voice-answer").textContent = ev.text;
@@ -476,6 +541,11 @@ function bindEvents() {
     void selectBook(ev.target.value);
   });
 
+  el("gate-reset-btn").addEventListener("click", () => {
+    state.cursorChunkIndex = null;
+    renderNotes();
+  });
+
   const micBtn = el("mic-btn");
   micBtn.addEventListener("pointerdown", (ev) => {
     if (micBtn.disabled) return;
@@ -524,19 +594,25 @@ function bindEvents() {
     setAlert("text-error", "");
     el("text-submit-btn").disabled = true;
     try {
-      const res = await api.postQuery({
+      const payload = {
         book_id: state.selectedBookId,
         question,
         history: recentHistory(),
-      });
+      };
+      if (state.cursorChunkIndex !== null) {
+        payload.max_chunk_index = state.cursorChunkIndex;
+      }
+      const res = await api.postQuery(payload);
       input.value = "";
       state.lastTextAnswer = res.answer;
       el("text-answer").textContent = res.answer;
       el("text-result").hidden = false;
       const t = el("text-timings");
+      const gateSuffix =
+        res.context.blocked_chunks > 0 ? ` · Gate: ${res.context.blocked_chunks} locked` : "";
       t.textContent =
         `Retrieval ${res.timings.retrieval_ms} ms · ` +
-        `LLM ${res.timings.llm_first_token_ms} ms · Total ${res.timings.total_ms} ms`;
+        `LLM ${res.timings.llm_first_token_ms} ms · Total ${res.timings.total_ms} ms${gateSuffix}`;
       t.hidden = !state.showTimings;
       state.highlightedChunkIds = res.context.retrieved.map((ex) => ex.chunk_id);
       renderNotes();

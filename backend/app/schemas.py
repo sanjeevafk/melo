@@ -22,6 +22,7 @@ class Provenance(ApiModel):
 
 class ChunkMeta(ApiModel):
     id: str
+    chunk_index: int = 0
     chapter: int | None
     text: str
 
@@ -58,6 +59,8 @@ class RetrievedExcerpt(ApiModel):
 
 class ContextPreview(ApiModel):
     retrieved: list[RetrievedExcerpt]
+    cutoff_index: int | None = None
+    blocked_chunks: int = 0
 
 
 class HistoryTurn(ApiModel):
@@ -68,6 +71,7 @@ class HistoryTurn(ApiModel):
 class QueryRequest(ApiModel):
     book_id: str
     question: str = Field(min_length=1)
+    max_chunk_index: int | None = Field(default=None, ge=0)
     history: list[HistoryTurn] = Field(default_factory=list, max_length=2)
 
 

@@ -6,9 +6,13 @@ from pathlib import Path
 UPLOAD_TYPES = {
     "application/epub+zip": ".epub",
     "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "text/plain": ".txt",
     "text/markdown": ".md",
+    "text/html": ".html",
+    "text/csv": ".csv",
 }
+UPLOAD_EXTENSIONS = (".txt", ".md", ".pdf", ".docx", ".epub", ".html", ".htm", ".csv")
 VOICE_TYPES = {
     "audio/wav": ".wav",
     "audio/x-wav": ".wav",
@@ -31,7 +35,7 @@ class MediaValidationError(ValueError):
 def detect_upload_suffix(filename: str | None, content_type: str | None) -> str | None:
     if filename:
         lower = filename.lower()
-        for ext in (".txt", ".md", ".pdf", ".epub"):
+        for ext in UPLOAD_EXTENSIONS:
             if lower.endswith(ext):
                 return ext
     if content_type:

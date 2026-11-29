@@ -49,6 +49,33 @@ _TAMIL_STOPWORDS = frozenset(
         "in",
         "to",
         "for",
+        "enna",
+        "epdi",
+        "yen",
+        "enga",
+        "ethu",
+        "yaar",
+        "sollu",
+        "sollunga",
+        "pannu",
+        "panna",
+        "irukku",
+        "iruka",
+        "illa",
+        "pathi",
+        "indha",
+        "andha",
+        "idhu",
+        "adhu",
+        "idha",
+        "adha",
+        "konjam",
+        "simple",
+        "explain",
+        "summary",
+        "meaning",
+        "please",
+        "bro",
     }
 )
 
@@ -140,6 +167,7 @@ def _ngram_cosine_scores(
 def _fts_scores(
     book_id: str,
     query_tokens: list[str],
+    max_chunk_index: int | None = None,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> dict[str, float]:
@@ -154,6 +182,7 @@ def _fts_scores(
     rows = db.fts_search(
         book_id,
         fts_query,
+        max_chunk_index=max_chunk_index,
         limit=CANDIDATE_K,
         db_path=db_path,
         connection=connection,
@@ -165,6 +194,7 @@ def retrieve_note_excerpts(
     book_id: str,
     rows: list[sqlite3.Row],
     question: str,
+    max_chunk_index: int | None = None,
     k: int = FINAL_K,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
@@ -182,7 +212,13 @@ def retrieve_note_excerpts(
     query_tokens = tokenize_unicode(question)
     bm25 = _bm25_scores(chunk_ids, doc_tokens, query_tokens)
     ngram = _ngram_cosine_scores(chunk_ids, texts, question)
-    fts = _fts_scores(book_id, query_tokens, db_path=db_path, connection=connection)
+    fts = _fts_scores(
+        book_id,
+        query_tokens,
+        max_chunk_index=max_chunk_index,
+        db_path=db_path,
+        connection=connection,
+    )
 
     bm25_ranked = sorted(bm25, key=lambda cid: -bm25[cid])
     ngram_ranked = sorted(ngram, key=lambda cid: -ngram[cid])
@@ -223,15 +259,28 @@ def retrieve_note_excerpts(
 def build_context(
     book: db.BookRecord,
     question: str = "",
+    max_chunk_index: int | None = None,
     recent_turns: list[tuple[str, str]] | None = None,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> ContextResult:
-    rows = db.get_chunk_rows(book.id, db_path=db_path, connection=connection)
+    rows = db.get_chunk_rows(
+        book.id,
+        max_chunk_index=max_chunk_index,
+        db_path=db_path,
+        connection=connection,
+    )
+    total_chunks = (
+        db.count_chunks(book.id, db_path=db_path, connection=connection)
+        if max_chunk_index is not None
+        else len(rows)
+    )
+    blocked_chunks = max(0, total_chunks - len(rows))
     retrieved = retrieve_note_excerpts(
         book_id=book.id,
         rows=rows,
         question=question,
+        max_chunk_index=max_chunk_index,
         k=FINAL_K,
         db_path=db_path,
         connection=connection,
@@ -242,9 +291,15 @@ def build_context(
         retrieved=retrieved,
         question=question,
         recent_turns=history,
+        blocked_chunks=blocked_chunks,
+        cutoff_index=max_chunk_index,
     )
     return ContextResult(
-        preview=ContextPreview(retrieved=retrieved),
+        preview=ContextPreview(
+            retrieved=retrieved,
+            cutoff_index=max_chunk_index,
+            blocked_chunks=blocked_chunks,
+        ),
         prompt=prompt,
         retrieved_chunks=retrieved,
     )

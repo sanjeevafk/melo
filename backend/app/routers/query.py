@@ -25,6 +25,7 @@ def query(req: Request, request: QueryRequest) -> QueryResponse:
         result = build_context(
             book=book,
             question=request.question,
+            max_chunk_index=request.max_chunk_index,
             recent_turns=history,
             connection=conn,
         )
@@ -38,6 +39,7 @@ def query(req: Request, request: QueryRequest) -> QueryResponse:
             question=request.question,
             messages=result.prompt,
             excerpts=excerpts,
+            blocked_chunks=result.preview.blocked_chunks,
         )
     except SarvamServiceError as exc:
         raise ApiError(502, "llm_failed", str(exc)) from exc

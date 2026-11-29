@@ -49,6 +49,34 @@ def test_split_sentences_handles_tamil_danda() -> None:
     assert parts[0] == "ஒளி நேர்க்கோட்டில் செல்லும்।"
 
 
+def test_split_sentences_preserves_numbered_lists() -> None:
+    text = (
+        "ஒளி எதிரொளிப்பு விதிகள் (Laws of Reflection): "
+        "1. படுகதிர் ஒரே தளத்தில் அமையும். "
+        "2. படுகோணம் எதிரொளிப்புக் கோணத்திற்கு சமமாக இருக்கும்."
+    )
+    parts = split_sentences(text)
+    assert parts == [
+        "ஒளி எதிரொளிப்பு விதிகள் (Laws of Reflection): 1. படுகதிர் ஒரே தளத்தில் அமையும்.",
+        "2. படுகோணம் எதிரொளிப்புக் கோணத்திற்கு சமமாக இருக்கும்.",
+    ]
+
+
+def test_fallback_reflection_short_question_does_not_truncate(tmp_path: Path, monkeypatch) -> None:
+    _setup_temp_env(tmp_path, monkeypatch)
+    build_all()
+    ingest_default_notes()
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/query",
+            json={"book_id": DEFAULT_NOTE_ID, "question": "ஒளி விதிகள் என்ன"},
+        )
+        assert resp.status_code == 200
+        ans = resp.json()["answer"]
+        assert "சமமாக இருக்கும்" in ans
+        assert not ans.rstrip().endswith("2.")
+
+
 def test_tamil_retrieval_finds_matching_note_sections(tmp_path: Path, monkeypatch) -> None:
     _setup_temp_env(tmp_path, monkeypatch)
     ingest_default_notes()
@@ -354,4 +382,81 @@ def test_offline_model_dispatch_and_wav_rate_check(tmp_path: Path, monkeypatch) 
     spoken = pipeline.synthesize("V = I × R ஆகும்.")
     assert spoken[:4] == b"RIFF"
     assert seen["tts_text"] == "V = I × R ஆகும்."
+
+
+def test_temporal_context_gate_blocks_future_sections(tmp_path: Path, monkeypatch) -> None:
+    from backend.app.prompts import TEMPORAL_GATED_ANSWER
+
+    _setup_temp_env(tmp_path, monkeypatch)
+    build_all()
+
+    doc_file = tmp_path / "chapters.txt"
+    doc_file.write_text(
+        "# Part 1: Optics\n\nLight travels in straight lines at speed c.\n\n"
+        "# Part 2: Electricity\n\nOhm law says Voltage equals Current times Resistance.\n\n"
+        "# Part 3: Finale\n\nSecret key at the end is ZETA99.\n",
+        encoding="utf-8",
+    )
+    doc = parse_document(doc_file)
+    res = ingest_notes(book_id="gated-doc", doc=doc, source_type="note_upload")
+    assert res.chunks >= 3
+
+    with TestClient(app) as client:
+        # Gate at chunk_index <= 0: chunk 2+ ("ZETA99") must be physically blocked.
+        gated = client.post(
+            "/api/query",
+            json={
+                "book_id": "gated-doc",
+                "question": "Indha document-la ZETA99 enna sollu",
+                "max_chunk_index": 0,
+            },
+        )
+        assert gated.status_code == 200
+        g_body = gated.json()
+        assert g_body["context"]["blocked_chunks"] == res.chunks - 1
+        assert g_body["context"]["cutoff_index"] == 0
+        assert "ZETA99" not in g_body["answer"]
+        assert g_body["answer"] == TEMPORAL_GATED_ANSWER
+
+        # Ungated / moved past end: reveals ZETA99 and blocks 0 chunks.
+        ungated = client.post(
+            "/api/query",
+            json={
+                "book_id": "gated-doc",
+                "question": "Indha document-la ZETA99 enna sollu",
+            },
+        )
+        assert ungated.status_code == 200
+        u_body = ungated.json()
+        assert u_body["context"]["blocked_chunks"] == 0
+        assert "ZETA99" in u_body["answer"]
+
+
+def test_tanglish_query_over_uploaded_html_and_csv(tmp_path: Path, monkeypatch) -> None:
+    _setup_temp_env(tmp_path, monkeypatch)
+    build_all()
+
+    with TestClient(app) as client:
+        html_bytes = (
+            b"<html><body><h1>Physics Notes</h1>"
+            b"<p>Snell law relates sine of incidence angle to sine of refraction angle.</p>"
+            b"</body></html>"
+        )
+        up = client.post(
+            "/api/upload",
+            data={"title": "Optics HTML"},
+            files={"audio": ("optics.html", html_bytes, "text/html")},
+        )
+        assert up.status_code == 200, up.text
+        book_id = up.json()["id"]
+
+        ans = client.post(
+            "/api/query",
+            json={
+                "book_id": book_id,
+                "question": "Indha doc-la Snell law pathi konjam simple-aa explain pannu",
+            },
+        )
+        assert ans.status_code == 200
+        assert "Snell law" in ans.json()["answer"]
 

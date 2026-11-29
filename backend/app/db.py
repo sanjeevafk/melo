@@ -270,41 +270,59 @@ def get_book(
 
 def get_chunk_rows(
     book_id: str,
+    max_chunk_index: int | None = None,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> list[sqlite3.Row]:
+    sql = "SELECT id, chunk_index, chapter, text FROM chunks WHERE book_id = ?"
+    params: list[object] = [book_id]
+    if max_chunk_index is not None:
+        sql += " AND chunk_index <= ?"
+        params.append(max_chunk_index)
+    sql += " ORDER BY chunk_index ASC"
     with _use_connection(connection, db_path) as conn:
-        return conn.execute(
-            """
-            SELECT id, chunk_index, chapter, text
-            FROM chunks
-            WHERE book_id = ?
-            ORDER BY chunk_index ASC
-            """,
-            (book_id,),
-        ).fetchall()
+        return conn.execute(sql, params).fetchall()
+
+
+def count_chunks(
+    book_id: str,
+    db_path: Path | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> int:
+    with _use_connection(connection, db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM chunks WHERE book_id = ?", (book_id,)
+        ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def fts_search(
     book_id: str,
     query: str,
+    max_chunk_index: int | None = None,
     limit: int = 20,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> list[sqlite3.Row]:
     if not query.strip():
         return []
-    sql = """
+    clauses = ["c.book_id = ?", "chunks_fts MATCH ?"]
+    params: list[object] = [book_id, query]
+    if max_chunk_index is not None:
+        clauses.append("c.chunk_index <= ?")
+        params.append(max_chunk_index)
+    params.append(limit)
+    sql = f"""
         SELECT c.id AS chunk_id, (-bm25(chunks_fts)) AS score
         FROM chunks_fts
         JOIN chunks c ON c.id = chunks_fts.chunk_id
-        WHERE c.book_id = ? AND chunks_fts MATCH ?
+        WHERE {' AND '.join(clauses)}
         ORDER BY bm25(chunks_fts) ASC
         LIMIT ?
     """
     try:
         with _use_connection(connection, db_path) as conn:
-            return conn.execute(sql, (book_id, query, limit)).fetchall()
+            return conn.execute(sql, params).fetchall()
     except sqlite3.Error:
         return []
 

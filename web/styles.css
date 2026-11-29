@@ -452,6 +452,22 @@ kbd {
   border-bottom: 1px solid var(--border);
 }
 
+.gate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-well);
+}
+
+.gate-info {
+  min-width: 0;
+}
+
 .notes-list {
   display: flex;
   flex-direction: column;
@@ -466,11 +482,31 @@ kbd {
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-soft);
+  cursor: pointer;
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.note-chunk:hover {
+  border-color: rgba(232, 163, 61, 0.35);
+}
+
+.note-chunk.cursor {
+  border-color: rgba(232, 163, 61, 0.7);
+  background: rgba(232, 163, 61, 0.08);
 }
 
 .note-chunk.matched {
-  border-color: rgba(123, 196, 127, 0.5);
+  border-color: rgba(123, 196, 127, 0.55);
   background: rgba(123, 196, 127, 0.08);
+}
+
+.note-chunk.gated {
+  opacity: 0.42;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.note-chunk.gated .note-chunk-body {
+  filter: blur(1.5px);
 }
 
 .note-chunk-head {
@@ -485,6 +521,14 @@ kbd {
 
 .note-chunk.matched .note-chunk-head span:last-child {
   color: var(--safe);
+}
+
+.note-chunk.cursor .note-chunk-head span:last-child {
+  color: var(--amber);
+}
+
+.note-chunk.gated .note-chunk-head span:last-child {
+  color: var(--danger-text);
 }
 
 .note-chunk-body {

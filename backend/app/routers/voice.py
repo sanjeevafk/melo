@@ -68,6 +68,7 @@ def _voice_events(
     audio_path: Path,
     filename: str,
     sample_id: str | None,
+    max_chunk_index: int | None,
     history: list[HistoryTurn],
     http_client: httpx.Client | None = None,
 ) -> Iterator[str]:
@@ -106,6 +107,7 @@ def _voice_events(
         context = build_context(
             book=book,
             question=transcript,
+            max_chunk_index=max_chunk_index,
             recent_turns=[(turn.question, turn.answer) for turn in history],
         )
         retrieval_ms = int((time.perf_counter() - retrieval_started) * 1000)
@@ -121,6 +123,7 @@ def _voice_events(
                 question=transcript,
                 messages=context.prompt,
                 excerpts=excerpts,
+                blocked_chunks=context.preview.blocked_chunks,
             )
         except SarvamServiceError as exc:
             yield _event({"type": "error", "code": "llm_failed", "message": str(exc)})
@@ -179,6 +182,7 @@ def voice_query(
     req: Request,
     audio: UploadFile = File(...),
     book_id: str = Form(...),
+    max_chunk_index: int | None = Form(default=None, ge=0),
     history: str | None = Form(default=None),
     sample_id: str | None = Form(default=None),
 ) -> StreamingResponse:
@@ -221,6 +225,7 @@ def voice_query(
             path,
             filename,
             sample_id,
+            max_chunk_index,
             turns,
             getattr(req.app.state, "http_client", None),
         ),

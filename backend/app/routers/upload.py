@@ -32,7 +32,7 @@ def upload_notes(
         raise ApiError(
             400,
             "unsupported_format",
-            "Upload study notes in .txt, .md, .pdf, or .epub format",
+            "Upload a document in .pdf, .docx, .txt, .md, .epub, .html, or .csv format",
         )
 
     book_id = uuid4().hex

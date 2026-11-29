@@ -212,28 +212,29 @@ def _get_markitdown():
     return _MARKITDOWN
 
 
-def parse_pdf(path: Path, fallback_title: str | None = None) -> ParsedDocument:
+def parse_with_markitdown(path: Path, fallback_title: str | None = None) -> ParsedDocument:
+    suffix = path.suffix.lower()
     try:
         result = _get_markitdown().convert(str(path))
         markdown = (result.text_content or "").strip()
     except Exception as exc:
         msg = str(exc)
-        if "password" in msg.lower() or "encrypt" in msg.lower():
+        if suffix == ".pdf" and ("password" in msg.lower() or "encrypt" in msg.lower()):
             raise ValueError(
                 "This PDF is password-protected. Remove the password and upload it again."
             ) from exc
-        raise ValueError(f"Could not read this PDF: {exc}") from exc
+        raise ValueError(f"Could not read this document: {exc}") from exc
 
     if not markdown:
         raise ValueError(
-            "This PDF has no extractable text (it may be scanned/image-only). "
-            "Please upload a text PDF, .txt, or .md note."
+            "No extractable text found in this document (if it is a scanned PDF, please "
+            "upload a text PDF, .docx, .txt, or .md file)."
         )
 
     title = fallback_title or path.stem
     chapters = _split_markdown_chapters(markdown, title)
     if not chapters:
-        raise ValueError("No readable text found in this PDF")
+        raise ValueError("No readable text found in this document")
     return ParsedDocument(title=title, author=None, chapters=chapters)
 
 
@@ -241,6 +242,6 @@ def parse_document(path: Path, fallback_title: str | None = None) -> ParsedDocum
     suffix = path.suffix.lower()
     if suffix == ".epub":
         return parse_epub(path, fallback_title)
-    if suffix == ".pdf":
-        return parse_pdf(path, fallback_title)
+    if suffix in {".pdf", ".docx", ".html", ".htm", ".csv"}:
+        return parse_with_markitdown(path, fallback_title)
     return parse_txt(path, fallback_title)
