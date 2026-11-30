@@ -3,196 +3,298 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Melo — Bilingual Voice &amp; Document Agent</title>
+    <title>Melo — Bilingual Voice &amp; Document Companion</title>
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <div class="shell">
       <header class="topbar">
-        <div class="brand">
-          <div class="logo" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <a href="#overview" id="brand-home-link" class="brand">
+          <span class="logo" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
               <line x1="12" x2="12" y1="19" y2="22" />
             </svg>
-          </div>
-          <div class="brand-copy">
-            <div class="brand-row">
-              <h1>Melo</h1>
-              <span class="meta-text">Tamil · Tanglish · Context-gated RAG</span>
-            </div>
-            <p class="subtitle">Ask aloud or type in Tamil and Tanglish over any uploaded document</p>
-          </div>
-        </div>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-name">Melo</span>
+            <span class="brand-sub">தமிழ் · Tanglish</span>
+          </span>
+        </a>
 
-        <div class="controls">
+        <nav class="view-nav" aria-label="Primary views">
+          <button type="button" id="nav-overview-btn" class="nav-link" aria-current="page">
+            Overview
+          </button>
+          <button type="button" id="nav-workspace-btn" class="nav-link">
+            Workspace
+          </button>
+        </nav>
+
+        <div class="topbar-right">
           <span id="status-pill" class="pill pill-warn">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="status-pill-text">Connecting…</span>
           </span>
 
-          <label class="sr-only" for="note-select">Select active document</label>
-          <select id="note-select" class="select" disabled>
-            <option value="">Loading documents…</option>
-          </select>
-
-          <button type="button" id="upload-open-btn" class="btn">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button type="button" id="top-upload-btn" class="btn btn-primary">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" x2="12" y1="3" y2="15" />
             </svg>
-            Upload file
+            Upload PDF / book
           </button>
-
-          <button type="button" id="history-btn" class="btn">
-            History <span id="history-count" class="count-chip" hidden>0</span>
-          </button>
-
-          <button type="button" id="timings-btn" class="btn" aria-pressed="false">Timings</button>
         </div>
       </header>
 
       <div id="global-error" class="alert alert-error" role="alert" hidden></div>
 
-      <main class="grid">
-        <section class="card stage-card" aria-labelledby="voice-heading">
-          <div class="voice-head">
-            <button
-              type="button"
-              id="mic-btn"
-              class="mic-btn"
-              aria-label="Hold to ask a question in Tamil or Tanglish"
-              disabled
-            >
-              <svg id="mic-icon-mic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" x2="12" y1="19" y2="22" />
-              </svg>
-              <svg id="mic-icon-stop" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" hidden>
-                <rect x="6" y="6" width="12" height="12" rx="2" />
-              </svg>
-              <svg id="mic-icon-speaker" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-            </button>
+      <section id="overview-view" class="overview-view" aria-labelledby="hero-title">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="hero-kicker">Bilingual voice agent for research papers and literature</p>
+            <h1 id="hero-title" class="hero-title">
+              Speak Tamil or Tanglish. Question any book or paper.
+            </h1>
+            <p class="hero-lead">
+              Upload English papers, textbooks, or novels. Ask aloud in spoken Tamil or Tanglish,
+              listen to grounded Tanglish explanations, and lock unread chapters behind a SQL
+              Temporal Context Gate.
+            </p>
 
-            <div class="voice-meta">
-              <p id="voice-provider-label" class="label-muted">Voice mode</p>
-              <h2 id="voice-heading">Hold <kbd>Space</kbd> or press mic to speak</h2>
-              <p class="hint">Supports spoken Tamil script and Romanized Tanglish</p>
+            <div class="hero-actions">
+              <button type="button" id="hero-upload-btn" class="btn btn-primary btn-lg">
+                Upload PDF or book
+              </button>
+              <button type="button" id="hero-workspace-btn" class="btn btn-lg">
+                Open workspace
+              </button>
             </div>
 
-            <button type="button" id="voice-cancel-btn" class="btn btn-sm" hidden>Cancel</button>
-          </div>
-
-          <form id="text-form" class="text-form">
-            <label for="text-input" class="sr-only">Ask by typing in Tamil, Tanglish, or English</label>
-            <input
-              id="text-input"
-              type="text"
-              class="input"
-              placeholder="Or type in Tamil / Tanglish (e.g. Self-attention-na enna?)"
-              autocomplete="off"
-              disabled
-            />
-            <button type="submit" id="text-submit-btn" class="btn btn-primary" disabled>
-              Ask
-            </button>
-          </form>
-
-          <div id="samples-box" class="samples-box" hidden>
-            <p class="label-muted">Sample voice clips for bundled science notes</p>
-            <div id="samples-list" class="samples-list"></div>
-          </div>
-
-          <div id="turn-error" class="alert alert-error" role="alert" hidden></div>
-
-          <div id="turn-empty" class="turn-empty">
-            <p class="empty-title">Ready for your question</p>
-            <p class="hint">
-              Answers appear here in natural Romanized Tanglish, grounded strictly in the unlocked sections of your active document.
+            <p class="hero-meta">
+              Sarvam AI live voice · Pre-baked zero-key offline Docker · PDF, EPUB, DOCX, MD, TXT
             </p>
           </div>
 
-          <div id="turn-result" class="result-box" aria-live="polite" hidden>
-            <div id="question-block" class="transcript-row" hidden>
-              <p class="label-muted">You asked</p>
-              <p id="turn-question" class="transcript-text"></p>
+          <aside class="specimen-sheet" aria-label="Interactive workflow preview">
+            <div class="specimen-head">
+              <span class="specimen-doc">Attention Is All You Need · Section 3.2</span>
+              <span class="pill pill-safe">Grounded</span>
             </div>
 
-            <div id="answer-block" class="reply-block" hidden>
-              <div class="row-between">
-                <p class="label-accent">Melo reply</p>
-                <button type="button" id="speak-reply-btn" class="btn btn-sm">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  </svg>
-                  <span id="speak-reply-label">Speak reply</span>
+            <div class="specimen-voice-row">
+              <span class="specimen-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </span>
+              <p class="specimen-query">
+                “டிரான்ஸ்ஃபார்மர்ல செல்ப் அட்டென்ஷன் எப்படி ஒர்க் ஆகுது?”
+              </p>
+            </div>
+
+            <div class="specimen-reply">
+              <p class="specimen-label">Melo reply (spoken Tanglish)</p>
+              <p class="specimen-answer">
+                “Transformer-la self-attention query, key, value vectors use panni sequence positions-ku naduvula relationships compute pannum — recurrence illama parallel-aa train aagum.”
+              </p>
+            </div>
+
+            <div class="specimen-gate">
+              <div class="specimen-gate-bar">
+                <span class="pill pill-gate">Temporal Gate · Chapter 2 cutoff</span>
+                <span class="specimen-gate-meta">2 chapters locked ahead</span>
+              </div>
+              <p class="specimen-blurred">
+                CHAPTER FOUR: Hidden secret beyond your current reading cursor stays physically excluded from SQLite and FTS5 retrieval until unlocked.
+              </p>
+            </div>
+          </aside>
+        </div>
+
+        <div class="pillars-row" aria-label="Core capabilities">
+          <div class="pillar-item">
+            <h2 class="pillar-title">Cross-lingual paper retrieval</h2>
+            <p class="pillar-body">
+              Spoken Tamil script and Tanglish questions automatically expand into technical search
+              terms over PDFs parsed with crisp word spacing.
+            </p>
+          </div>
+          <div class="pillar-item">
+            <h2 class="pillar-title">SQL temporal spoiler gate</h2>
+            <p class="pillar-body">
+              Set your reading cursor by chapter or scrubber. Future passages are excluded in
+              SQLite queries so nothing leaks ahead of where you stopped.
+            </p>
+          </div>
+          <div class="pillar-item">
+            <h2 class="pillar-title">Live voice or offline Docker</h2>
+            <p class="pillar-body">
+              Runs with Sarvam AI for Tamil/Tanglish voice conversation, or falls back to baked
+              local Shruti STT and ONNX TTS with zero keys.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="workspace-view" class="workspace-view" aria-label="Reading and voice workspace" hidden>
+        <div class="workspace-toolbar">
+          <div class="doc-picker-group">
+            <label class="label-muted" for="note-select">Document</label>
+            <select id="note-select" class="select" disabled>
+              <option value="">Loading documents…</option>
+            </select>
+          </div>
+
+          <div class="toolbar-actions">
+            <button type="button" id="history-btn" class="btn btn-sm">
+              History <span id="history-count" class="count-chip" hidden>0</span>
+            </button>
+            <button type="button" id="timings-btn" class="btn btn-sm" aria-pressed="false">Timings</button>
+          </div>
+        </div>
+
+        <main class="folio-split">
+          <section class="pane voice-pane" aria-labelledby="voice-heading">
+            <div class="voice-desk-head">
+              <button
+                type="button"
+                id="mic-btn"
+                class="mic-btn"
+                aria-label="Hold to ask a question in Tamil or Tanglish"
+                disabled
+              >
+                <svg id="mic-icon-mic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" x2="12" y1="19" y2="22" />
+                </svg>
+                <svg id="mic-icon-stop" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" hidden>
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+                <svg id="mic-icon-speaker" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+              </button>
+
+              <div class="voice-meta">
+                <div class="voice-status-row">
+                  <h2 id="voice-heading">Hold <kbd>Space</kbd> or press mic to speak</h2>
+                  <button type="button" id="voice-cancel-btn" class="btn btn-sm" hidden>Cancel</button>
+                </div>
+                <p id="voice-provider-label" class="hint">Sarvam STT · LLM · TTS</p>
+                <canvas id="voice-wave" class="voice-wave" width="320" height="28" aria-hidden="true"></canvas>
+              </div>
+            </div>
+
+            <form id="text-form" class="text-form">
+              <label for="text-input" class="sr-only">Ask by typing in Tamil, Tanglish, or English</label>
+              <input
+                id="text-input"
+                type="text"
+                class="input"
+                placeholder="Ask by typing in Tamil, Tanglish, or English…"
+                autocomplete="off"
+                disabled
+              />
+              <button type="submit" id="text-submit-btn" class="btn btn-primary" disabled>
+                Ask
+              </button>
+            </form>
+
+            <div id="samples-box" class="samples-box" hidden>
+              <p class="label-muted">Quick voice clips for starter science notes</p>
+              <div id="samples-list" class="samples-list"></div>
+            </div>
+
+            <div id="turn-error" class="alert alert-error" role="alert" hidden></div>
+
+            <div id="turn-empty" class="turn-empty">
+              <p class="empty-title">Ask your active document</p>
+              <p class="hint">
+                Hold Space to ask aloud, or type a question above. Replies arrive in conversational
+                Tanglish grounded only in unlocked sections.
+              </p>
+            </div>
+
+            <div id="turn-result" class="result-sheet" aria-live="polite" hidden>
+              <div id="question-block" class="transcript-row" hidden>
+                <p class="label-muted">You asked</p>
+                <p id="turn-question" class="transcript-text"></p>
+              </div>
+
+              <div id="answer-block" class="reply-block" hidden>
+                <div class="row-between">
+                  <p class="label-accent">Melo reply</p>
+                  <button type="button" id="speak-reply-btn" class="btn btn-sm">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    </svg>
+                    <span id="speak-reply-label">Speak reply</span>
+                  </button>
+                </div>
+                <p id="turn-answer" class="reply-text"></p>
+              </div>
+
+              <details id="excerpts-block" class="sources-drawer" hidden>
+                <summary id="excerpts-label" class="sources-toggle">Grounded excerpts</summary>
+                <div id="turn-excerpts" class="excerpts-list"></div>
+              </details>
+
+              <p id="turn-timings" class="timings" hidden></p>
+            </div>
+          </section>
+
+          <section class="pane folio-pane" aria-labelledby="notes-heading">
+            <div class="row-between folio-head">
+              <div class="doc-title-wrap">
+                <p id="notes-meta" class="label-muted">Active document</p>
+                <h2 id="notes-heading" class="folio-title">Loading document…</h2>
+              </div>
+              <span id="match-badge" class="pill pill-safe" hidden></span>
+            </div>
+
+            <div class="gate-bar" aria-live="polite">
+              <div class="gate-top">
+                <div class="gate-info">
+                  <span id="gate-pill" class="pill pill-safe">Context gate: Full document</span>
+                  <p id="gate-hint" class="hint">
+                    Pick a bookmark cutoff or click any section below to hide future text
+                  </p>
+                </div>
+                <button type="button" id="gate-reset-btn" class="btn btn-sm" hidden>
+                  Unlock all
                 </button>
               </div>
-              <p id="turn-answer" class="reply-text"></p>
-            </div>
 
-            <details id="excerpts-block" class="sources-drawer" hidden>
-              <summary id="excerpts-label" class="sources-toggle">Grounded excerpts</summary>
-              <div id="turn-excerpts" class="excerpts-list"></div>
-            </details>
-
-            <p id="turn-timings" class="timings" hidden></p>
-          </div>
-        </section>
-
-        <section class="card notes-card" aria-labelledby="notes-heading">
-          <div class="row-between notes-head">
-            <div class="doc-title-wrap">
-              <p id="notes-meta" class="label-muted">Active document</p>
-              <h2 id="notes-heading" class="section-title">Loading document…</h2>
-            </div>
-            <span id="match-badge" class="pill pill-safe" hidden></span>
-          </div>
-
-          <div class="gate-bar" aria-live="polite">
-            <div class="gate-top">
-              <div class="gate-info">
-                <span id="gate-pill" class="pill pill-safe">Context gate: Full document</span>
-                <p id="gate-hint" class="hint">
-                  Lock future sections to prevent spoilers before reading ahead
-                </p>
+              <div id="gate-controls" class="gate-controls" hidden>
+                <label class="sr-only" for="gate-chapter-select">Jump gate to section</label>
+                <select id="gate-chapter-select" class="select select-sm" hidden>
+                  <option value="">All sections</option>
+                </select>
+                <label class="gate-slider-wrap" for="gate-slider">
+                  <input
+                    id="gate-slider"
+                    type="range"
+                    min="1"
+                    max="1"
+                    value="1"
+                    class="gate-slider"
+                    aria-label="Temporal context gate section cutoff"
+                  />
+                  <span id="gate-slider-label" class="gate-slider-label">1 / 1</span>
+                </label>
               </div>
-              <button type="button" id="gate-reset-btn" class="btn btn-sm" hidden>
-                Unlock all
-              </button>
             </div>
-            <div id="gate-controls" class="gate-controls" hidden>
-              <label class="sr-only" for="gate-chapter-select">Jump gate to section</label>
-              <select id="gate-chapter-select" class="select select-sm" hidden>
-                <option value="">All sections</option>
-              </select>
-              <label class="gate-slider-wrap" for="gate-slider">
-                <input
-                  id="gate-slider"
-                  type="range"
-                  min="1"
-                  max="1"
-                  value="1"
-                  class="gate-slider"
-                  aria-label="Temporal context gate section cutoff"
-                />
-                <span id="gate-slider-label" class="gate-slider-label">1 / 1</span>
-              </label>
-            </div>
-          </div>
 
-          <div id="notes-list" class="notes-list"></div>
-        </section>
-      </main>
+            <div id="notes-list" class="notes-list"></div>
+          </section>
+        </main>
+      </section>
     </div>
 
     <dialog id="upload-dialog" class="dialog" aria-labelledby="upload-title">

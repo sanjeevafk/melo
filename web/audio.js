@@ -1,16 +1,23 @@
 const MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
 
 export class VoicePlayer {
-  constructor() {
+  constructor({ onPlayStart, onPlayEnd } = {}) {
     this.ctx = null;
+    this.analyser = null;
     this.activeSources = [];
     this.activeAudio = null;
     this.waiters = new Set();
+    this.onPlayStart = onPlayStart;
+    this.onPlayEnd = onPlayEnd;
   }
 
   async ensureContext() {
     if (!this.ctx) {
       this.ctx = new AudioContext();
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 64;
+      this.analyser.smoothingTimeConstant = 0.78;
+      this.analyser.connect(this.ctx.destination);
     }
     if (this.ctx.state === "suspended") {
       await this.ctx.resume();
@@ -45,6 +52,7 @@ export class VoicePlayer {
       resolve();
     }
     this.waiters.clear();
+    this.onPlayEnd?.();
   }
 
   async playBase64Wav(wavB64) {
@@ -59,7 +67,8 @@ export class VoicePlayer {
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(ctx.destination);
+    source.connect(this.analyser || ctx.destination);
+    this.onPlayStart?.(this.analyser);
     source.start();
     this.activeSources.push(source);
 
@@ -67,6 +76,9 @@ export class VoicePlayer {
       const finish = () => {
         this.waiters.delete(finish);
         this.activeSources = this.activeSources.filter((item) => item !== source);
+        if (this.activeSources.length === 0) {
+          this.onPlayEnd?.();
+        }
         resolve();
       };
       this.waiters.add(finish);
@@ -76,8 +88,18 @@ export class VoicePlayer {
 
   async playBlob(blob) {
     this.stop();
+    const ctx = await this.ensureContext().catch(() => null);
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    let mediaNode = null;
+    if (ctx && this.analyser) {
+      try {
+        mediaNode = ctx.createMediaElementSource(audio);
+        mediaNode.connect(this.analyser);
+      } catch {
+        mediaNode = null;
+      }
+    }
 
     await new Promise((resolve, reject) => {
       let settled = false;
@@ -85,6 +107,12 @@ export class VoicePlayer {
         if (this.activeAudio?.audio === audio) {
           this.activeAudio = null;
         }
+        try {
+          mediaNode?.disconnect();
+        } catch {
+          // Ignore disconnect errors.
+        }
+        this.onPlayEnd?.();
         URL.revokeObjectURL(url);
       };
       const done = () => {
@@ -105,6 +133,7 @@ export class VoicePlayer {
         },
         { once: true },
       );
+      this.onPlayStart?.(this.analyser);
       audio.play().catch((err) => {
         if (settled) return;
         settled = true;
@@ -116,11 +145,13 @@ export class VoicePlayer {
 }
 
 export class MicRecorder {
-  constructor({ onStart, onRecorded, onError, onStateChange }) {
+  constructor({ onStart, onRecorded, onError, onStateChange, onStreamStart, onStreamEnd }) {
     this.onStart = onStart;
     this.onRecorded = onRecorded;
     this.onError = onError;
     this.onStateChange = onStateChange;
+    this.onStreamStart = onStreamStart;
+    this.onStreamEnd = onStreamEnd;
     this.recording = false;
     this.requested = false;
     this.recorder = null;
@@ -162,6 +193,7 @@ export class MicRecorder {
       });
       this.startedAt = performance.now();
       this.recording = true;
+      this.onStreamStart?.(stream);
       this.onStateChange?.(true);
       recorder.start();
       this.timer = window.setTimeout(() => this.stop(), 15_000);
@@ -192,6 +224,7 @@ export class MicRecorder {
     this.requested = false;
     this.recording = false;
     this.onStateChange?.(false);
+    this.onStreamEnd?.();
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;

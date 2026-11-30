@@ -6,6 +6,7 @@ const CANCELLABLE_PHASES = new Set(["loading_sample", "transcribing", "thinking"
 const MIC_LOCKED_PHASES = new Set(["loading_sample", "transcribing", "thinking"]);
 
 const state = {
+  view: "overview",
   health: null,
   books: [],
   samples: [],
@@ -23,7 +24,6 @@ const state = {
   lastReply: "",
 };
 
-const player = new VoicePlayer();
 const el = (id) => document.getElementById(id);
 
 const STATUS_TEXT = {
@@ -36,6 +36,129 @@ const STATUS_TEXT = {
   done: "Answer ready",
   error: "Request failed",
 };
+
+// Lightweight Web Audio bar visualizer tied to active mic or playback stream.
+const wave = (() => {
+  let rafId = null;
+  let analyser = null;
+  let micCtx = null;
+  let micSource = null;
+  let bins = null;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function drawStatic(level = 0.08, color = "#8c8378") {
+    const canvas = el("voice-wave");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+    const count = 24;
+    const step = width / count;
+    const mid = height / 2;
+    ctx.fillStyle = color;
+    for (let i = 0; i < count; i += 1) {
+      const h = Math.max(2, Math.round(height * level));
+      ctx.fillRect(Math.round(i * step + 2), Math.round(mid - h / 2), 3, h);
+    }
+  }
+
+  function tick(color) {
+    const canvas = el("voice-wave");
+    if (!canvas || !analyser) {
+      stop();
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    analyser.getByteFrequencyData(bins);
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+    const count = Math.min(24, bins.length);
+    const step = width / count;
+    const mid = height / 2;
+    ctx.fillStyle = color;
+    for (let i = 0; i < count; i += 1) {
+      const ratio = reducedMotion ? 0.25 : Math.max(0.1, bins[i] / 255);
+      const h = Math.max(3, Math.round(height * ratio));
+      ctx.fillRect(Math.round(i * step + 2), Math.round(mid - h / 2), 3, h);
+    }
+    rafId = window.requestAnimationFrame(() => tick(color));
+  }
+
+  function startFromAnalyser(node, color = "#b84a1b") {
+    stop();
+    if (!node) {
+      drawStatic(0.28, color);
+      return;
+    }
+    analyser = node;
+    bins = new Uint8Array(analyser.frequencyBinCount);
+    tick(color);
+  }
+
+  function startFromStream(stream) {
+    stop();
+    try {
+      micCtx = new AudioContext();
+      micSource = micCtx.createMediaStreamSource(stream);
+      const node = micCtx.createAnalyser();
+      node.fftSize = 64;
+      node.smoothingTimeConstant = 0.72;
+      micSource.connect(node);
+      startFromAnalyser(node, "#9e2a1f");
+    } catch {
+      drawStatic(0.4, "#9e2a1f");
+    }
+  }
+
+  function stop() {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    try {
+      micSource?.disconnect();
+    } catch {
+      // Ignore disconnect errors.
+    }
+    micSource = null;
+    if (micCtx) {
+      void micCtx.close().catch(() => undefined);
+      micCtx = null;
+    }
+    analyser = null;
+    bins = null;
+    drawStatic(0.08, "#8c8378");
+  }
+
+  return { startFromAnalyser, startFromStream, stop, drawStatic };
+})();
+
+const player = new VoicePlayer({
+  onPlayStart: (node) => wave.startFromAnalyser(node, "#1f633e"),
+  onPlayEnd: () => {
+    if (state.voicePhase !== "listening") wave.stop();
+  },
+});
+
+function setActiveView(view, updateHash = true) {
+  state.view = view === "workspace" ? "workspace" : "overview";
+  const inWorkspace = state.view === "workspace";
+  el("overview-view").hidden = inWorkspace;
+  el("workspace-view").hidden = !inWorkspace;
+  el("nav-overview-btn").setAttribute("aria-current", inWorkspace ? "false" : "page");
+  el("nav-workspace-btn").setAttribute("aria-current", inWorkspace ? "page" : "false");
+  if (updateHash) {
+    const nextHash = inWorkspace ? "#workspace" : "#overview";
+    if (window.location.hash !== nextHash) {
+      history.replaceState(null, "", nextHash);
+    }
+  }
+  if (inWorkspace) {
+    wave.drawStatic(0.08, "#8c8378");
+  }
+}
 
 function recentHistory() {
   return state.lore
@@ -465,6 +588,7 @@ function abortVoiceTurn() {
   state.voiceAbort?.abort();
   state.voiceAbort = null;
   player.stop();
+  wave.stop();
   state.voicePhase = "idle";
   updateVoiceUI();
 }
@@ -621,8 +745,9 @@ async function speakText(text, button, alertId) {
 }
 
 function isSpaceIgnoredTarget(target) {
+  if (state.view !== "workspace") return true;
   if (target instanceof Element) {
-    return Boolean(target.closest("input, textarea, select, button, dialog[open]"));
+    return Boolean(target.closest("input, textarea, select, button, a, dialog[open]"));
   }
   return Boolean(document.querySelector("dialog[open]"));
 }
@@ -634,6 +759,8 @@ const mic = new MicRecorder({
     state.voiceAbort?.abort();
     state.voiceAbort = null;
   },
+  onStreamStart: (stream) => wave.startFromStream(stream),
+  onStreamEnd: () => wave.stop(),
   onStateChange: (recording) => {
     if (recording) {
       state.voicePhase = "listening";
@@ -650,7 +777,27 @@ const mic = new MicRecorder({
   },
 });
 
+function openUploadDialog() {
+  setAlert("upload-error", "");
+  el("upload-dialog").showModal();
+}
+
 function bindEvents() {
+  el("brand-home-link").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    setActiveView("overview");
+  });
+  el("nav-overview-btn").addEventListener("click", () => setActiveView("overview"));
+  el("nav-workspace-btn").addEventListener("click", () => setActiveView("workspace"));
+  el("hero-workspace-btn").addEventListener("click", () => setActiveView("workspace"));
+
+  el("top-upload-btn").addEventListener("click", openUploadDialog);
+  el("hero-upload-btn").addEventListener("click", openUploadDialog);
+
+  window.addEventListener("hashchange", () => {
+    setActiveView(window.location.hash === "#workspace" ? "workspace" : "overview", false);
+  });
+
   el("note-select").addEventListener("change", (ev) => {
     void selectBook(ev.target.value);
   });
@@ -754,10 +901,6 @@ function bindEvents() {
   });
 
   const uploadDialog = el("upload-dialog");
-  el("upload-open-btn").addEventListener("click", () => {
-    setAlert("upload-error", "");
-    uploadDialog.showModal();
-  });
   el("upload-close-btn").addEventListener("click", () => uploadDialog.close());
   el("upload-cancel-btn").addEventListener("click", () => uploadDialog.close());
   el("upload-file").addEventListener("change", (ev) => {
@@ -787,6 +930,7 @@ function bindEvents() {
       el("upload-file").value = "";
       el("upload-title-input").value = "";
       uploadDialog.close();
+      setActiveView("workspace");
     } catch (err) {
       setAlert("upload-error", err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -820,6 +964,8 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  setActiveView(window.location.hash === "#workspace" ? "workspace" : "overview", false);
+  wave.drawStatic(0.08, "#8c8378");
   try {
     const [health, books, samples] = await Promise.all([
       api.fetchHealth(),
