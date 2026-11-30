@@ -8,14 +8,8 @@
     "location": {
       "value": "${AZURE_LOCATION}"
     },
-    "llmProvider": {
-      "value": "${MELO_LLM_PROVIDER}"
-    },
-    "llmEndpoint": {
-      "value": "${MELO_LLM_ENDPOINT}"
-    },
-    "llmApiKey": {
-      "value": "${MELO_LLM_API_KEY}"
+    "sarvamApiKey": {
+      "value": "${SARVAM_API_KEY}"
     }
   }
 }

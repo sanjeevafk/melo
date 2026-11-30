@@ -6,20 +6,24 @@ param environmentName string
 @description('Azure region for all resources.')
 param location string = resourceGroup().location
 
-@description('LLM provider inside the container: llama_cpp (offline, baked GGUF) or openai (hosted API).')
-@allowed([
-  'llama_cpp'
-  'openai'
-  'ollama'
-])
-param llmProvider string = 'llama_cpp'
-
-@description('Endpoint when llmProvider is openai/ollama. Leave empty for llama_cpp.')
-param llmEndpoint string = ''
-
 @secure()
-@description('API key when llmProvider is openai (Groq, OpenRouter, OpenAI, ...). Ignored otherwise.')
-param llmApiKey string = ''
+@description('Sarvam AI API key for Live STT/LLM/TTS. Leave empty for fallback retrieval mode.')
+param sarvamApiKey string = ''
+
+@description('Sarvam language code.')
+param sarvamLanguage string = 'ta-IN'
+
+@description('Sarvam LLM model.')
+param sarvamLlmModel string = 'sarvam-105b-conversations'
+
+@description('Sarvam STT model.')
+param sarvamSttModel string = 'saaras:v3'
+
+@description('Sarvam TTS model.')
+param sarvamTtsModel string = 'bulbul:v3'
+
+@description('Sarvam TTS speaker.')
+param sarvamTtsSpeaker string = 'ritu'
 
 var resourceToken = toLower(uniqueString(resourceGroup().id, environmentName))
 var tags = {
@@ -104,12 +108,11 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
       // Container Apps rejects empty-valued secrets, so when no API key is
-      // configured (llama_cpp needs none) a placeholder is stored instead;
-      // llama_cpp never reads it, and openai deploys overwrite it.
+      // configured a placeholder is stored and treated as unset at runtime.
       secrets: [
         {
-          name: 'llm-api-key'
-          value: empty(llmApiKey) ? 'unset' : llmApiKey
+          name: 'sarvam-api-key'
+          value: empty(sarvamApiKey) ? 'unset' : sarvamApiKey
         }
       ]
       registries: [
@@ -136,21 +139,38 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             memory: '4Gi'
           }
           env: [
+            empty(sarvamApiKey)
+              ? {
+                  name: 'SARVAM_API_KEY'
+                  value: ''
+                }
+              : {
+                  name: 'SARVAM_API_KEY'
+                  secretRef: 'sarvam-api-key'
+                }
             {
-              name: 'MELO_PROFILE'
-              value: 'cpu'
+              name: 'SARVAM_LANGUAGE'
+              value: sarvamLanguage
             }
             {
-              name: 'MELO_LLM_PROVIDER'
-              value: llmProvider
+              name: 'SARVAM_LLM_MODEL'
+              value: sarvamLlmModel
             }
             {
-              name: 'MELO_LLM_ENDPOINT'
-              value: empty(llmEndpoint) ? '' : llmEndpoint
+              name: 'SARVAM_STT_MODEL'
+              value: sarvamSttModel
             }
             {
-              name: 'MELO_LLM_API_KEY'
-              secretRef: 'llm-api-key'
+              name: 'SARVAM_TTS_MODEL'
+              value: sarvamTtsModel
+            }
+            {
+              name: 'SARVAM_TTS_SPEAKER'
+              value: sarvamTtsSpeaker
+            }
+            {
+              name: 'CACTUS_TELEMETRY'
+              value: '0'
             }
           ]
           probes: [
