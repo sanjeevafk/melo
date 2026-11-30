@@ -41,15 +41,67 @@ _TAMIL_STOPWORDS = frozenset(
         "கூறு",
         "விளக்கு",
         "what",
+        "who",
+        "whom",
+        "whose",
+        "where",
+        "when",
+        "why",
+        "how",
+        "which",
         "is",
         "the",
+        "a",
+        "an",
         "are",
+        "was",
+        "were",
+        "am",
+        "be",
+        "been",
+        "being",
+        "do",
+        "does",
+        "did",
+        "has",
+        "have",
+        "had",
+        "can",
+        "could",
+        "will",
+        "would",
+        "should",
+        "may",
+        "might",
         "and",
         "or",
         "of",
         "in",
+        "on",
+        "at",
+        "by",
+        "from",
+        "with",
+        "as",
         "to",
         "for",
+        "about",
+        "tell",
+        "me",
+        "describe",
+        "that",
+        "this",
+        "these",
+        "those",
+        "it",
+        "its",
+        "they",
+        "them",
+        "their",
+        "he",
+        "she",
+        "his",
+        "her",
         "enna",
         "epdi",
         "yen",
@@ -347,10 +399,11 @@ def retrieve_note_excerpts(
     doc_tokens = [tokenize_unicode(text) for text in texts]
 
     query_tokens = tokenize_query(question)
+    clean_query = " ".join(query_tokens) or question
     ngram_query = (
-        f"{question} {transliterate_tamil_to_latin(question)}"
+        f"{clean_query} {transliterate_tamil_to_latin(clean_query)}"
         if has_tamil_script(question)
-        else question
+        else clean_query
     )
     bm25 = _bm25_scores(chunk_ids, doc_tokens, query_tokens)
     ngram = _ngram_cosine_scores(chunk_ids, texts, ngram_query)
@@ -382,7 +435,7 @@ def retrieve_note_excerpts(
 
     results: list[RetrievedExcerpt] = []
     for cid in ordered[:k]:
-        if bm25.get(cid, 0.0) <= 0.0 and ngram.get(cid, 0.0) < 0.08 and fts.get(cid, 0.0) <= 0.0:
+        if bm25.get(cid, 0.0) <= 0.0 and ngram.get(cid, 0.0) < 0.25 and fts.get(cid, 0.0) <= 0.0:
             continue
         results.append(
             RetrievedExcerpt(

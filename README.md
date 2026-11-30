@@ -33,12 +33,30 @@ Open **`http://localhost:8000`**. On boot, Melo seeds starter study notes (`clas
 SARVAM_API_KEY=your_sarvam_api_key docker compose up --build
 ```
 
-Optional environment overrides:
-- `SARVAM_LANGUAGE` (default: `ta-IN`)
-- `SARVAM_STT_MODEL` (default: `saaras:v3`)
-- `SARVAM_LLM_MODEL` (default: `sarvam-105b-conversations`)
-- `SARVAM_TTS_MODEL` (default: `bulbul:v3`)
-- `SARVAM_TTS_SPEAKER` (default: `ritu`)
+### Environment Variables
+
+See [`.env.example`](.env.example) for a template. Copy or export variables as needed (never commit secrets):
+
+- **Sarvam AI (Live Mode):**
+  - `SARVAM_API_KEY` — Sarvam API subscription key (leave unset for offline retrieval + local speech fallback)
+  - `SARVAM_BASE_URL` (default: `https://api.sarvam.ai`)
+  - `SARVAM_LANGUAGE` (default: `ta-IN`)
+  - `SARVAM_STT_MODEL` (default: `saaras:v3`)
+  - `SARVAM_LLM_MODEL` (default: `sarvam-105b-conversations`)
+  - `SARVAM_TTS_MODEL` (default: `bulbul:v3`)
+  - `SARVAM_TTS_SPEAKER` (default: `ritu`)
+  - `SARVAM_TIMEOUT` (default: `30.0`)
+- **Server, Docker & Limits:**
+  - `MELO_HOST_PORT` (default: `8000`, host port mapped by `compose.yaml`)
+  - `MELO_HOST` (default: `0.0.0.0`)
+  - `MELO_PORT` (default: `8000`)
+  - `MELO_DATA_DIR` (default: `./data`)
+  - `MELO_OFFLINE_STT_DIR` (default: `/opt/models/shruti-tamil`)
+  - `MELO_OFFLINE_TTS_DIR` (default: `/opt/models/indic-tiny-tts-tamil`)
+  - `MELO_MAX_UPLOAD_BYTES` (default: `20971520` / 20 MB)
+  - `MELO_MAX_VOICE_BYTES` (default: `2097152` / 2 MB)
+  - `MELO_MAX_VOICE_DURATION_MS` (default: `20000`)
+  - `CACTUS_TELEMETRY` (`"0"` in `compose.yaml` to disable Cactus telemetry)
 
 ---
 

@@ -86,8 +86,7 @@ const wave = (() => {
     rafId = window.requestAnimationFrame(() => tick(color));
   }
 
-  function startFromAnalyser(node, color = "#b84a1b") {
-    stop();
+  function attachAnalyser(node, color) {
     if (!node) {
       drawStatic(0.28, color);
       return;
@@ -95,6 +94,11 @@ const wave = (() => {
     analyser = node;
     bins = new Uint8Array(analyser.frequencyBinCount);
     tick(color);
+  }
+
+  function startFromAnalyser(node, color = "#b84a1b") {
+    stop();
+    attachAnalyser(node, color);
   }
 
   function startFromStream(stream) {
@@ -106,7 +110,8 @@ const wave = (() => {
       node.fftSize = 64;
       node.smoothingTimeConstant = 0.72;
       micSource.connect(node);
-      startFromAnalyser(node, "#9e2a1f");
+      // Skip calling startFromAnalyser() here because its stop() would close micCtx.
+      attachAnalyser(node, "#9e2a1f");
     } catch {
       drawStatic(0.4, "#9e2a1f");
     }
