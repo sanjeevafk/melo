@@ -20,8 +20,7 @@ const state = {
   bookAbort: null,
   bookReqSeq: 0,
   ttsAbort: null,
-  lastVoiceAnswer: "",
-  lastTextAnswer: "",
+  lastReply: "",
 };
 
 const player = new VoicePlayer();
@@ -54,6 +53,11 @@ function setAlert(id, message) {
   }
   box.textContent = message;
   box.hidden = false;
+}
+
+function showTurnContainer(hasResult) {
+  el("turn-empty").hidden = hasResult;
+  el("turn-result").hidden = !hasResult;
 }
 
 function updateStatusPill(errorMsg = "") {
@@ -110,7 +114,7 @@ function updateGateUI() {
   controls.hidden = total <= 1;
   if (total === 0) {
     pill.className = "pill pill-safe";
-    pill.textContent = "Context Gate: Full Doc";
+    pill.textContent = "Context gate: Full document";
     resetBtn.hidden = true;
     return;
   }
@@ -134,7 +138,7 @@ function updateGateUI() {
     return;
   }
 
-  pill.className = "pill pill-warn";
+  pill.className = "pill pill-gate";
   pill.textContent = `Temporal Gate: Sections 1–${unlocked} (${blocked} locked)`;
   resetBtn.hidden = false;
 
@@ -165,7 +169,6 @@ function renderChapterGateOptions() {
 
   const allOpt = document.createElement("option");
   allOpt.value = "";
-  allOpt.textContent = `All ${chapters.length} sections (Full Doc)`;
   chapterSelect.appendChild(allOpt);
 
   for (const ch of chapters) {
@@ -342,10 +345,10 @@ function renderSamples() {
   }
 }
 
-function renderGroundedSources(drawerId, labelId, listId, retrieved, blockedChunks = 0) {
-  const drawer = el(drawerId);
-  const label = el(labelId);
-  const container = el(listId);
+function renderGroundedSources(retrieved, blockedChunks = 0) {
+  const drawer = el("excerpts-block");
+  const label = el("excerpts-label");
+  const container = el("turn-excerpts");
   container.replaceChildren();
   const items = retrieved || [];
   for (const ex of items) {
@@ -424,8 +427,9 @@ async function selectBook(bookId) {
   state.cursorChunkIndex = null;
   state.lore = [];
   state.highlightedChunkIds = [];
-  el("voice-result").hidden = true;
-  el("text-result").hidden = true;
+  state.lastReply = "";
+  showTurnContainer(false);
+  setAlert("turn-error", "");
   el("text-input").disabled = !state.selectedBookId;
   el("text-submit-btn").disabled = !state.selectedBookId;
   renderSamples();
@@ -473,13 +477,13 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
   const controller = existingController || new AbortController();
   state.voiceAbort = controller;
 
-  setAlert("voice-error", "");
-  el("voice-result").hidden = false;
-  el("transcript-block").hidden = true;
+  setAlert("turn-error", "");
+  showTurnContainer(true);
+  el("question-block").hidden = true;
   el("answer-block").hidden = true;
   el("excerpts-block").hidden = true;
-  el("voice-timings").hidden = true;
-  state.lastVoiceAnswer = "";
+  el("turn-timings").hidden = true;
+  state.lastReply = "";
   state.voicePhase = "transcribing";
   updateVoiceUI();
 
@@ -506,28 +510,23 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
           state.voicePhase = ev.stage === "thinking" ? "thinking" : "transcribing";
           updateVoiceUI();
         } else if (ev.type === "transcript") {
-          el("voice-transcript").textContent = ev.text;
-          el("transcript-block").hidden = false;
+          el("turn-question").textContent = ev.text;
+          el("question-block").hidden = false;
         } else if (ev.type === "context") {
           state.highlightedChunkIds = (ev.retrieved || []).map((ex) => ex.chunk_id);
           renderNotes();
-          renderGroundedSources(
-            "excerpts-block",
-            "excerpts-label",
-            "voice-excerpts",
-            ev.retrieved,
-            ev.blocked_chunks,
-          );
+          renderGroundedSources(ev.retrieved, ev.blocked_chunks);
         } else if (ev.type === "answer") {
-          state.lastVoiceAnswer = ev.text;
-          el("voice-answer").textContent = ev.text;
+          state.lastReply = ev.text;
+          el("turn-answer").textContent = ev.text;
+          el("speak-reply-label").textContent = "Replay audio";
           el("answer-block").hidden = false;
         } else if (ev.type === "audio") {
           state.voicePhase = "speaking";
           updateVoiceUI();
           playbackPromise = player.playBase64Wav(ev.wav_b64).catch(() => undefined);
         } else if (ev.type === "timings") {
-          const t = el("voice-timings");
+          const t = el("turn-timings");
           t.textContent =
             `STT: ${ev.stt_ms} ms · Retrieval: ${ev.retrieval_ms} ms · ` +
             `LLM: ${ev.llm_first_token_ms} ms · TTS: ${ev.tts_first_sentence_ms} ms · Total: ${ev.total_ms} ms`;
@@ -535,7 +534,7 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
         } else if (ev.type === "error") {
           streamFailed = true;
           state.voicePhase = "error";
-          setAlert("voice-error", ev.message);
+          setAlert("turn-error", ev.message);
           updateVoiceUI();
         } else if (ev.type === "done") {
           sawDone = true;
@@ -562,7 +561,7 @@ async function sendVoiceAudio(blob, filename, sampleId = null, existingControlle
       state.voicePhase = "idle";
     } else {
       state.voicePhase = "error";
-      setAlert("voice-error", err instanceof Error ? err.message : "Voice query failed");
+      setAlert("turn-error", err instanceof Error ? err.message : "Voice query failed");
     }
     updateVoiceUI();
   } finally {
@@ -576,7 +575,7 @@ async function runSample(sample) {
   const controller = new AbortController();
   state.voiceAbort = controller;
   state.voicePhase = "loading_sample";
-  setAlert("voice-error", "");
+  setAlert("turn-error", "");
   updateVoiceUI();
   player.prime();
 
@@ -593,7 +592,7 @@ async function runSample(sample) {
       return;
     }
     state.voicePhase = "error";
-    setAlert("voice-error", err instanceof Error ? err.message : "Could not load sample audio");
+    setAlert("turn-error", err instanceof Error ? err.message : "Could not load sample audio");
     updateVoiceUI();
     if (state.voiceAbort === controller) state.voiceAbort = null;
   }
@@ -646,7 +645,7 @@ const mic = new MicRecorder({
   onRecorded: (blob) => sendVoiceAudio(blob, "question.webm"),
   onError: (msg) => {
     state.voicePhase = "error";
-    setAlert("voice-error", msg);
+    setAlert("turn-error", msg);
     updateVoiceUI();
   },
 });
@@ -700,19 +699,14 @@ function bindEvents() {
 
   el("voice-cancel-btn").addEventListener("click", abortVoiceTurn);
 
-  el("replay-voice-btn").addEventListener("click", () => {
-    void speakText(state.lastVoiceAnswer, el("replay-voice-btn"), "voice-error");
-  });
-
-  el("speak-text-btn").addEventListener("click", () => {
-    void speakText(state.lastTextAnswer, el("speak-text-btn"), "text-error");
+  el("speak-reply-btn").addEventListener("click", () => {
+    void speakText(state.lastReply, el("speak-reply-btn"), "turn-error");
   });
 
   el("timings-btn").addEventListener("click", () => {
     state.showTimings = !state.showTimings;
     el("timings-btn").setAttribute("aria-pressed", String(state.showTimings));
-    el("voice-timings").hidden = !state.showTimings || !el("voice-timings").textContent;
-    el("text-timings").hidden = !state.showTimings || !el("text-timings").textContent;
+    el("turn-timings").hidden = !state.showTimings || !el("turn-timings").textContent;
   });
 
   el("text-form").addEventListener("submit", async (ev) => {
@@ -720,7 +714,7 @@ function bindEvents() {
     const input = el("text-input");
     const question = input.value.trim();
     if (!state.selectedBookId || !question) return;
-    setAlert("text-error", "");
+    setAlert("turn-error", "");
     el("text-submit-btn").disabled = true;
     try {
       const payload = {
@@ -733,29 +727,27 @@ function bindEvents() {
       }
       const res = await api.postQuery(payload);
       input.value = "";
-      state.lastTextAnswer = res.answer;
-      el("text-answer").textContent = res.answer;
-      renderGroundedSources(
-        "text-excerpts-block",
-        "text-excerpts-label",
-        "text-excerpts",
-        res.context.retrieved,
-        res.context.blocked_chunks,
-      );
-      el("text-result").hidden = false;
-      const t = el("text-timings");
+      state.lastReply = res.answer;
+      el("turn-question").textContent = question;
+      el("question-block").hidden = false;
+      el("turn-answer").textContent = res.answer;
+      el("speak-reply-label").textContent = "Speak reply";
+      el("answer-block").hidden = false;
+      renderGroundedSources(res.context.retrieved, res.context.blocked_chunks);
+      const t = el("turn-timings");
       const gateSuffix =
         res.context.blocked_chunks > 0 ? ` · Gate: ${res.context.blocked_chunks} locked` : "";
       t.textContent =
         `Retrieval ${res.timings.retrieval_ms} ms · ` +
         `LLM ${res.timings.llm_first_token_ms} ms · Total ${res.timings.total_ms} ms${gateSuffix}`;
       t.hidden = !state.showTimings;
+      showTurnContainer(true);
       state.highlightedChunkIds = res.context.retrieved.map((ex) => ex.chunk_id);
       renderNotes();
       state.lore = await api.fetchLore(state.selectedBookId);
       renderHistory();
     } catch (err) {
-      setAlert("text-error", err instanceof Error ? err.message : "Could not answer");
+      setAlert("turn-error", err instanceof Error ? err.message : "Could not answer");
     } finally {
       el("text-submit-btn").disabled = !state.selectedBookId;
     }
@@ -839,11 +831,11 @@ async function init() {
     state.samples = samples;
     updateStatusPill();
     renderBookSelect();
-    renderSamples();
     const preferred = books.find((b) => b.id === "class10-science-ta") || books[0];
     if (preferred) {
       await selectBook(preferred.id);
     } else {
+      renderSamples();
       renderNotes();
       updateVoiceUI();
     }

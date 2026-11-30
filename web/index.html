@@ -18,7 +18,7 @@
               <line x1="12" x2="12" y1="19" y2="22" />
             </svg>
           </div>
-          <div>
+          <div class="brand-copy">
             <div class="brand-row">
               <h1>Melo</h1>
               <span class="meta-text">Tamil · Tanglish · Context-gated RAG</span>
@@ -58,122 +58,96 @@
       <div id="global-error" class="alert alert-error" role="alert" hidden></div>
 
       <main class="grid">
-        <div class="column">
-          <section class="card voice-card" aria-labelledby="voice-heading">
-            <div class="voice-head">
-              <button
-                type="button"
-                id="mic-btn"
-                class="mic-btn"
-                aria-label="Hold to ask a question in Tamil or Tanglish"
-                disabled
-              >
-                <svg id="mic-icon-mic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-                <svg id="mic-icon-stop" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" hidden>
-                  <rect x="6" y="6" width="12" height="12" rx="2" />
-                </svg>
-                <svg id="mic-icon-speaker" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </svg>
-              </button>
+        <section class="card stage-card" aria-labelledby="voice-heading">
+          <div class="voice-head">
+            <button
+              type="button"
+              id="mic-btn"
+              class="mic-btn"
+              aria-label="Hold to ask a question in Tamil or Tanglish"
+              disabled
+            >
+              <svg id="mic-icon-mic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+              <svg id="mic-icon-stop" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" hidden>
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              <svg id="mic-icon-speaker" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </svg>
+            </button>
 
-              <div class="voice-meta">
-                <p id="voice-provider-label" class="label-muted">Voice mode</p>
-                <h2 id="voice-heading">Hold <kbd>Space</kbd> or press mic to speak</h2>
-                <p class="hint">Supports spoken Tamil script and Romanized Tanglish</p>
-              </div>
-
-              <button type="button" id="voice-cancel-btn" class="btn btn-sm" hidden>Cancel</button>
+            <div class="voice-meta">
+              <p id="voice-provider-label" class="label-muted">Voice mode</p>
+              <h2 id="voice-heading">Hold <kbd>Space</kbd> or press mic to speak</h2>
+              <p class="hint">Supports spoken Tamil script and Romanized Tanglish</p>
             </div>
 
-            <div id="samples-box" class="samples-box" hidden>
-              <p class="label-muted">Sample questions for bundled science notes</p>
-              <div id="samples-list" class="samples-list"></div>
+            <button type="button" id="voice-cancel-btn" class="btn btn-sm" hidden>Cancel</button>
+          </div>
+
+          <form id="text-form" class="text-form">
+            <label for="text-input" class="sr-only">Ask by typing in Tamil, Tanglish, or English</label>
+            <input
+              id="text-input"
+              type="text"
+              class="input"
+              placeholder="Or type in Tamil / Tanglish (e.g. Self-attention-na enna?)"
+              autocomplete="off"
+              disabled
+            />
+            <button type="submit" id="text-submit-btn" class="btn btn-primary" disabled>
+              Ask
+            </button>
+          </form>
+
+          <div id="samples-box" class="samples-box" hidden>
+            <p class="label-muted">Sample voice clips for bundled science notes</p>
+            <div id="samples-list" class="samples-list"></div>
+          </div>
+
+          <div id="turn-error" class="alert alert-error" role="alert" hidden></div>
+
+          <div id="turn-empty" class="turn-empty">
+            <p class="empty-title">Ready for your question</p>
+            <p class="hint">
+              Answers appear here in natural Romanized Tanglish, grounded strictly in the unlocked sections of your active document.
+            </p>
+          </div>
+
+          <div id="turn-result" class="result-box" aria-live="polite" hidden>
+            <div id="question-block" class="transcript-row" hidden>
+              <p class="label-muted">You asked</p>
+              <p id="turn-question" class="transcript-text"></p>
             </div>
 
-            <div id="voice-error" class="alert alert-error" role="alert" hidden></div>
-
-            <div id="voice-result" class="result-box" hidden>
-              <div id="transcript-block" class="transcript-row" hidden>
-                <p class="label-muted">You asked</p>
-                <p id="voice-transcript" class="transcript-text"></p>
-              </div>
-
-              <div id="answer-block" class="reply-block" hidden>
-                <div class="row-between">
-                  <p class="label-accent">Melo reply</p>
-                  <button type="button" id="replay-voice-btn" class="btn btn-sm">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    </svg>
-                    Replay audio
-                  </button>
-                </div>
-                <p id="voice-answer" class="reply-text"></p>
-              </div>
-
-              <details id="excerpts-block" class="sources-drawer" hidden>
-                <summary id="excerpts-label" class="sources-toggle">Grounded excerpts</summary>
-                <div id="voice-excerpts" class="excerpts-list"></div>
-              </details>
-
-              <p id="voice-timings" class="timings" hidden></p>
-            </div>
-          </section>
-
-          <section class="card" aria-labelledby="text-heading">
-            <div class="row-between">
-              <div>
-                <h2 id="text-heading" class="section-title">Ask by typing</h2>
-                <p class="hint">Tamil script, Tanglish, or English</p>
-              </div>
-              <span class="meta-text">ta-IN · Tanglish</span>
-            </div>
-
-            <form id="text-form" class="text-form">
-              <label for="text-input" class="sr-only">Your question in Tamil or Tanglish</label>
-              <input
-                id="text-input"
-                type="text"
-                class="input"
-                placeholder="e.g. Self-attention-na enna? / ஹாரி பாட்டர்ல ஸ்னேப் யாரு?"
-                autocomplete="off"
-                disabled
-              />
-              <button type="submit" id="text-submit-btn" class="btn btn-primary" disabled>
-                Ask
-              </button>
-            </form>
-
-            <div id="text-error" class="alert alert-error" role="alert" hidden></div>
-
-            <div id="text-result" class="result-box" aria-live="polite" hidden>
+            <div id="answer-block" class="reply-block" hidden>
               <div class="row-between">
                 <p class="label-accent">Melo reply</p>
-                <button type="button" id="speak-text-btn" class="btn btn-sm">
+                <button type="button" id="speak-reply-btn" class="btn btn-sm">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
                     <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
                   </svg>
-                  Speak reply
+                  <span id="speak-reply-label">Speak reply</span>
                 </button>
               </div>
-              <p id="text-answer" class="reply-text"></p>
-              <details id="text-excerpts-block" class="sources-drawer" hidden>
-                <summary id="text-excerpts-label" class="sources-toggle">Grounded excerpts</summary>
-                <div id="text-excerpts" class="excerpts-list"></div>
-              </details>
-              <p id="text-timings" class="timings" hidden></p>
+              <p id="turn-answer" class="reply-text"></p>
             </div>
-          </section>
-        </div>
+
+            <details id="excerpts-block" class="sources-drawer" hidden>
+              <summary id="excerpts-label" class="sources-toggle">Grounded excerpts</summary>
+              <div id="turn-excerpts" class="excerpts-list"></div>
+            </details>
+
+            <p id="turn-timings" class="timings" hidden></p>
+          </div>
+        </section>
 
         <section class="card notes-card" aria-labelledby="notes-heading">
           <div class="row-between notes-head">
@@ -228,8 +202,8 @@
             <p class="label-muted">Knowledge base</p>
             <h2 id="upload-title" class="section-title">Upload PDF or document</h2>
           </div>
-          <button type="button" id="upload-close-btn" class="btn btn-icon btn-sm" aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button type="button" id="upload-close-btn" class="btn btn-icon" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" x2="6" y1="6" y2="18" />
               <line x1="6" x2="18" y1="6" y2="18" />
             </svg>
@@ -278,8 +252,8 @@
             <button type="button" id="history-clear-btn" class="btn btn-danger btn-sm" hidden>
               Clear all
             </button>
-            <button type="button" id="history-close-btn" class="btn btn-icon btn-sm" aria-label="Close">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button type="button" id="history-close-btn" class="btn btn-icon" aria-label="Close">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" x2="6" y1="6" y2="18" />
                 <line x1="6" x2="18" y1="6" y2="18" />
               </svg>

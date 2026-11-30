@@ -12,7 +12,7 @@ from backend.app import db
 from backend.app.prompts import render_prompt
 from backend.app.schemas import ContextPreview, RetrievedExcerpt
 
-FINAL_K = 3
+FINAL_K = 4
 CANDIDATE_K = 15
 
 # Split only on whitespace and punctuation so Tamil vowel signs and pulli stay attached.
