@@ -551,6 +551,10 @@ async function selectBook(bookId) {
   state.lore = [];
   state.highlightedChunkIds = [];
   state.lastReply = "";
+  el("turn-question").textContent = "";
+  el("turn-answer").textContent = "";
+  el("turn-excerpts").replaceChildren();
+  el("turn-timings").textContent = "";
   showTurnContainer(false);
   setAlert("turn-error", "");
   el("text-input").disabled = !state.selectedBookId;
