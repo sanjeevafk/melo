@@ -24,7 +24,7 @@ services:
         - CMD
         - python
         - -c
-        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
+        - "__import__('urllib.request').request.urlopen('http://127.0.0.1:8000/api/health',timeout=4)"
       interval: 10s
       timeout: 5s
       start_period: 15s
